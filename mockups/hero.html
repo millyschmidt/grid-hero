@@ -1,0 +1,1984 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Grid hero lab: option A, living grid (3D)</title>
+<meta name="claude:search" content="A living 3D city and electricity grid drawn as a fine line illustration, tilted so poles and overhead wires show. Moving the cursor lights up the wires with flowing colour, and rings pulse from solar panels, charging cars, batteries and outages. The day cycles from sunlit streets with moving shadows to a neon night. An animated hero visual or interactive map.">
+<style>
+  html, body { margin: 0; height: 100%; background: #070809; overflow: hidden; }
+  .hero { position: relative; width: 100vw; height: 100vh; min-height: 480px; overflow: hidden; cursor: crosshair; }
+  canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  #vignette { position: absolute; inset: 0; pointer-events: none; }
+  #sunglow { position: absolute; left: 0; top: 0; width: 100px; height: 100px; pointer-events: none; opacity: 0; will-change: transform, opacity; border-radius: 50%;
+    background: radial-gradient(closest-side, rgba(255,240,200,0.85) 0%, rgba(255,226,170,0.5) 7%, rgba(255,210,150,0.16) 40%, rgba(255,210,150,0) 100%); }
+  .vignette { position: absolute; inset: 0; pointer-events: none; background: radial-gradient(120% 95% at 55% 45%, transparent 55%, rgba(0,0,0,0.55) 100%); }
+
+  /* review-only tooling, hidden unless the URL has ?lab or you press L */
+  .lab { position: absolute; right: 24px; top: 24px; display: none; flex-direction: column; gap: 10px; padding: 12px 14px; border: 1px dashed #3a3a3a; border-radius: 10px; background: rgba(10,10,10,0.85); font: 11px ui-monospace, monospace; color: #b5b5b5; min-width: 260px; cursor: default; }
+  .lab.open { display: flex; }
+  .lab .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .lab input[type=range] { width: 140px; accent-color: #0ab36b; }
+  .lab select, .lab button { font: inherit; color: #ddd; background: #111; border: 1px solid #333; border-radius: 6px; padding: 3px 8px; cursor: pointer; }
+  /* dev-only day/night switch: shows on localhost, 127.0.0.1 or with ?dev, never on the live site */
+  .devmode { position: absolute; right: 20px; bottom: 20px; display: none; gap: 2px; padding: 3px; border-radius: 999px; background: rgba(12,13,16,0.72); border: 1px solid rgba(255,255,255,0.12); backdrop-filter: blur(6px); z-index: 5; }
+  .devmode.on { display: flex; }
+  .devmode button { width: 30px; height: 26px; border: 0; border-radius: 999px; background: transparent; color: #9aa0a8; cursor: pointer; display: grid; place-items: center; padding: 0; }
+  .devmode button:hover { color: #e6e8eb; }
+  .devmode button[aria-pressed=true] { background: rgba(255,255,255,0.14); color: #fff; }
+  .devmode svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
+</style>
+</head>
+<body>
+<section class="hero" id="hero" aria-label="Animated view of an electricity network across a city">
+  <canvas id="gl" aria-hidden="true"></canvas>
+  <canvas id="fx" aria-hidden="true"></canvas>
+  <div id="vignette" aria-hidden="true"></div>
+  <div id="sunglow" aria-hidden="true"></div>
+  <div class="vignette"></div>
+  <div class="lab" id="lab">
+    <div class="row"><span id="clock">16:30</span><button id="play">Pause</button></div>
+    <div class="row"><label for="scrub">Time</label><input id="scrub" type="range" min="0" max="24" step="0.05" value="16.5"></div>
+    <div class="row"><label for="style">Buildings</label>
+      <select id="style"><option value="outline" selected>Outlines</option><option value="solid">Solid</option></select></div>
+    <div class="row"><label for="mode">Mode</label>
+      <select id="mode"><option value="cycle" selected>Day and night</option><option value="day">Day only</option><option value="night">Night only</option></select></div>
+    <div class="row"><label for="dayLen">Day length</label>
+      <select id="dayLen"><option value="24">24 s</option><option value="36" selected>36 s</option><option value="48">48 s</option><option value="96">96 s</option><option value="240">4 min</option></select></div>
+    <div class="row"><label for="roving">Roving light</label><input id="roving" type="checkbox" checked></div>
+    <div class="row"><label for="memory">Fog memory</label><input id="memory" type="checkbox" checked></div>
+    <div class="row"><label for="radius">Spotlight size</label><input id="radius" type="range" min="140" max="520" step="10" value="380"></div>
+    <div class="row"><label for="cars">EVs</label><input id="cars" type="checkbox" checked></div>
+    <div class="row"><label for="drift">Camera drift</label><input id="drift" type="checkbox" checked></div>
+  </div>
+  <div class="devmode" id="devmode" role="group" aria-label="Lighting mode (dev only)">
+    <button data-m="day" title="Day only" aria-label="Day only"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="3"/><path d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M3.4 12.6l1.1-1.1M11.5 4.5l1.1-1.1"/></svg></button>
+    <button data-m="night" title="Night only" aria-label="Night only"><svg viewBox="0 0 16 16"><path d="M13 10.2A5.5 5.5 0 0 1 5.8 3 5.5 5.5 0 1 0 13 10.2z"/></svg></button>
+    <button data-m="cycle" title="Day and night" aria-label="Day and night"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"/><path d="M8 2.5a5.5 5.5 0 0 1 0 11z" fill="currentColor"/></svg></button>
+  </div>
+</section>
+
+<script type="module">
+import * as THREE from 'https://unpkg.com/three@0.170.0/build/three.module.js';
+
+// ---------- shared load model ----------
+const CAP_STOPS = [[0.70, '#0ab36b'], [0.85, '#e6c152'], [1.00, '#e67835'], [1.25, '#ce1a1d'], [1.50, '#c026d3'], [Infinity, '#4c1d95']];
+const CAP_RGB = CAP_STOPS.map(([, h]) => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)]);
+const capIndex = (u) => { for (let i = 0; i < CAP_STOPS.length; i++) if (u < CAP_STOPS[i][0]) return i; return CAP_STOPS.length - 1; };
+const capRGBA = (u, a) => { const c = CAP_RGB[capIndex(u)]; return `rgba(${c[0]},${c[1]},${c[2]},${Math.max(0, a).toFixed(3)})`; };
+function curves(h) {
+  const evening = Math.exp(-(((h - 18.6) / 2.6) ** 2)) + 0.4 * Math.exp(-(((h - 7.8) / 1.6) ** 2));
+  const x = (h + 12) % 24;
+  const evCharge = Math.exp(-(((x - 13.5) / 3) ** 2)) + 0.45 * Math.exp(-(((h - 18.8) / 1.2) ** 2));
+  const sun = Math.max(0, Math.sin(Math.PI * (h - 6) / 12));
+  return { evening, evCharge, sun };
+}
+// light through the day: [hour, ground colour, sky and haze colour]
+const NIGHT_LOT = [0.030, 0.034, 0.046], NIGHT_BG = [0.012, 0.016, 0.030];
+const LIGHT = [
+  [0, NIGHT_LOT, NIGHT_BG], [5.2, NIGHT_LOT, NIGHT_BG],
+  [5.9, [0.13, 0.115, 0.12], [0.26, 0.17, 0.17]],
+  [6.6, [0.31, 0.29, 0.26], [0.50, 0.46, 0.42]],
+  [8.2, [0.33, 0.315, 0.29], [0.52, 0.56, 0.63]],
+  [12, [0.40, 0.39, 0.37], [0.60, 0.67, 0.76]],
+  [16.3, [0.36, 0.33, 0.29], [0.60, 0.58, 0.58]],
+  [17.7, [0.34, 0.30, 0.25], [0.60, 0.50, 0.42]],
+  [18.5, [0.13, 0.11, 0.105], [0.28, 0.16, 0.12]],
+  [19.6, NIGHT_LOT, NIGHT_BG], [24, NIGHT_LOT, NIGHT_BG],
+];
+// the outline style draws on paper by day: a light neutral ground and sky, so ink edges carry the picture
+const LIGHT_PAPER = [
+  [0, NIGHT_LOT, NIGHT_BG], [5.2, NIGHT_LOT, NIGHT_BG],
+  [5.9, [0.30, 0.27, 0.28], [0.46, 0.36, 0.36]],
+  [6.6, [0.80, 0.76, 0.71], [0.90, 0.83, 0.76]],
+  [8.2, [0.80, 0.80, 0.79], [0.88, 0.89, 0.90]],
+  [12, [0.86, 0.86, 0.85], [0.93, 0.93, 0.93]],
+  [16.3, [0.82, 0.81, 0.79], [0.90, 0.89, 0.88]],
+  [17.7, [0.82, 0.76, 0.68], [0.92, 0.81, 0.70]], // golden hour: still light, long shadows
+  [18.5, [0.30, 0.26, 0.25], [0.48, 0.34, 0.30]], // dusk falls once the sun is down
+  [19.6, NIGHT_LOT, NIGHT_BG], [24, NIGHT_LOT, NIGHT_BG],
+];
+function lightAt(h) {
+  const LIGHT_ = window.__outline ? LIGHT_PAPER : LIGHT;
+  let i = 1; while (i < LIGHT_.length - 1 && LIGHT_[i][0] <= h) i++;
+  const [h0, l0, b0] = LIGHT_[i - 1], [h1, l1, b1] = LIGHT_[i], t = (h - h0) / (h1 - h0 || 1);
+  const lot = l0.map((v, k) => v + (l1[k] - v) * t), bg = b0.map((v, k) => v + (b1[k] - v) * t);
+  return { lot, bg, day: smooth(0.05, 0.3, Math.min(lot[1], 0.4)) };
+}
+const loadOf = (a, c) => a.base * (0.75 + 0.55 * c.evening) + a.ev * 0.85 * c.evCharge - a.solar * 1.9 * c.sun;
+
+// ---------- noise ----------
+function hash(i, j, s) { let h = Math.imul(i, 374761393) ^ Math.imul(j, 668265263) ^ Math.imul(s, 1442695041); h = Math.imul(h ^ (h >>> 13), 1274126177); h ^= h >>> 16; return (h >>> 0) / 4294967296; }
+function vnoise(x, y, s) { const i = Math.floor(x), j = Math.floor(y), fx = x - i, fy = y - j; const u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy); const a = hash(i, j, s), b = hash(i + 1, j, s), c = hash(i, j + 1, s), d = hash(i + 1, j + 1, s); return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v; }
+const fbm = (x, y, s) => 0.6 * vnoise(x, y, s) + 0.3 * vnoise(x * 2.1, y * 2.1, s + 7) + 0.1 * vnoise(x * 4.3, y * 4.3, s + 13);
+const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+function mulberry32(a) { return () => { a |= 0; a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+
+// ---------- streets ----------
+// A lattice with uneven block sizes, warped by smooth noise so streets bend, with some streets removed
+// (superblocks, dead ends) and diagonal arterials cutting across.
+const WW = 4400, WH = 3000;
+function warp(x, y) {
+  const s = 1 / 560, s2 = 1 / 1500;
+  return [
+    x + (fbm(x * s, y * s, 41) - 0.5) * 120 + (vnoise(x * s2, y * s2, 51) - 0.5) * 160,
+    y + (fbm(x * s + 9, y * s + 3, 43) - 0.5) * 120 + (vnoise(x * s2 + 4, y * s2, 53) - 0.5) * 160,
+  ];
+}
+function mkPath(pts) { const cum = [0]; for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1])); return { pts, cum, len: cum[cum.length - 1] || 1 }; }
+function warpedLine(ax, ay, bx, by) { const L = Math.hypot(bx - ax, by - ay), n = Math.max(2, Math.ceil(L / 12)), pts = []; for (let i = 0; i <= n; i++) { const t = i / n; pts.push(warp(ax + (bx - ax) * t, ay + (by - ay) * t)); } return mkPath(pts); }
+function at(path, s) {
+  const d = Math.min(1, Math.max(0, s)) * path.len; let i = 1;
+  while (i < path.cum.length - 1 && path.cum[i] < d) i++;
+  const a = path.pts[i - 1], b = path.pts[i], seg = (path.cum[i] - path.cum[i - 1]) || 1, t = (d - path.cum[i - 1]) / seg;
+  return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, (b[0] - a[0]) / seg, (b[1] - a[1]) / seg];
+}
+const reversed = (p) => mkPath([...p.pts].reverse());
+
+function field(x, y) {
+  const hot = 0.38 * smooth(0.6, 0.8, fbm(x / 300, y / 300, 9));
+  return {
+    base: Math.min(1, 0.12 + 0.7 * smooth(0.3, 0.72, fbm(x / 420, y / 420, 1)) + hot),
+    solar: smooth(0.36, 0.7, fbm(x / 520, y / 520, 3)),
+    ev: smooth(0.46, 0.8, fbm(x / 460, y / 460, 5)),
+  };
+}
+const downtown = (x, y) => smooth(0.5, 0.78, fbm(x / 800, y / 800, 21)) * (1 - smooth(500, 1100, Math.hypot(x - WW * 0.56, y - WH * 0.42)) * 0.4) + 0.5 * (1 - smooth(150, 650, Math.hypot(x - WW * 0.6, y - WH * 0.36)));
+
+function buildWorld() {
+  const rnd = mulberry32(20261210);
+  const X = [-140]; while (X[X.length - 1] < WW + 140) X.push(X[X.length - 1] + 62 + rnd() * 78 + (rnd() < 0.12 ? 60 : 0));
+  const Y = [-140]; while (Y[Y.length - 1] < WH + 140) Y.push(Y[Y.length - 1] + 52 + rnd() * 64 + (rnd() < 0.12 ? 50 : 0));
+  const cols = X.length, rows = Y.length, N = cols * rows;
+  const bx = (k) => X[k % cols], by = (k) => Y[(k / cols) | 0];
+  const nx = new Float32Array(N), ny = new Float32Array(N);
+  for (let k = 0; k < N; k++) { const [x, y] = warp(bx(k), by(k)); nx[k] = x; ny[k] = y; }
+  const ekey = (a, b) => (a < b ? a + ':' + b : b + ':' + a);
+  const removed = new Set();
+  for (let k = 0; k < N; k++) { const i = k % cols; if (i < cols - 1 && rnd() < 0.16) removed.add(ekey(k, k + 1)); if (k + cols < N && rnd() < 0.16) removed.add(ekey(k, k + cols)); }
+  const nbrs = (k) => { const i = k % cols, j = (k / cols) | 0, out = []; if (i > 0) out.push(k - 1); if (i < cols - 1) out.push(k + 1); if (j > 0) out.push(k - cols); if (j < rows - 1) out.push(k + cols); return out.filter((n) => !removed.has(ekey(k, n))); };
+  const OFF = 10; // wires run along the verge, not down the middle of the road
+  const wireCache = new Map();
+  const getWire = (a, b) => { const key = a + '>' + b; let p = wireCache.get(key); if (!p) { p = warpedLine(bx(a) + OFF, by(a) + OFF, bx(b) + OFF, by(b) + OFF); wireCache.set(key, p); } return p; };
+  const pathCache = new Map();
+  const getPath = (a, b) => { const key = a + '>' + b; let p = pathCache.get(key); if (!p) { const r = pathCache.get(b + '>' + a); p = r ? reversed(r) : warpedLine(bx(a), by(a), bx(b), by(b)); pathCache.set(key, p); } return p; };
+  const nearestNode = (fx, fy) => { let best = 0, bd = 1e9; for (let k = 0; k < N; k++) { const d = Math.hypot(nx[k] - fx * WW, ny[k] - fy * WH); if (d < bd && nbrs(k).length >= 2) { bd = d; best = k; } } return best; };
+
+  // arterials: one old avenue curving across the grid, and a second road that runs into it and stops,
+  // the way a historic route cuts a planned street grid, instead of two straight diagonals crossing in an X
+  const bez = (P0, P1, P2, u) => [(1 - u) ** 2 * P0[0] + 2 * (1 - u) * u * P1[0] + u * u * P2[0], (1 - u) ** 2 * P0[1] + 2 * (1 - u) * u * P1[1] + u * u * P2[1]];
+  const curveLine = (P0, P1, P2, u0 = 0, u1 = 1) => { const L = Math.hypot(P2[0] - P0[0], P2[1] - P0[1]), n = Math.max(8, Math.ceil(L * (u1 - u0) / 12)), pts = []; for (let i = 0; i <= n; i++) { const [x, y] = bez(P0, P1, P2, u0 + (u1 - u0) * i / n); pts.push(warp(x, y)); } return mkPath(pts); };
+  const AV = [[-200, WH * 0.86], [WW * 0.42, WH * 0.62], [WW + 200, WH * 0.16]];
+  const meet = bez(...AV, 0.36);
+  const arterials = []; // a plain street grid: no diagonal or curved through roads
+  const nearArterial = (x, y, d) => arterials.some((p) => p.pts.some((q) => Math.abs(q[0] - x) < d && Math.abs(q[1] - y) < d && Math.hypot(q[0] - x, q[1] - y) < d));
+
+  // network tree on the streets
+  // Three zone substations, each with six 11 kV feeders. A feeder leaves the substation underground and comes up
+  // at a street pole a block or two away, then runs overhead; feeders from neighbouring substations meet at
+  // normally-open tie points, so the network is meshed on paper but run radially.
+  const subSpots = [[0.6, 0.36], [0.24, 0.64], [0.84, 0.74]];
+  const blockAt = (k) => { const i = k % cols, j = (k / cols) | 0; return i + 1 < cols && j + 1 < rows ? [X[i + 1] - X[i], Y[j + 1] - Y[j]] : [0, 0]; };
+  const subs = subSpots.map(([fx, fy]) => { let best = 0, bd = 1e9; for (let k = 0; k < N; k++) { const [bw, bh] = blockAt(k); if (bw < 120 || bh < 100 || nbrs(k).length < 3) continue; const d = Math.hypot(nx[k] - fx * WW, ny[k] - fy * WH); if (d < bd) { bd = d; best = k; } } return best; });
+  const owner = new Int32Array(N).fill(-1), parent = new Int32Array(N).fill(-1), depth = new Int32Array(N);
+  const heads = [], feederSub = [];
+  subs.forEach((s, si) => {
+    const near = [...Array(N).keys()].filter((k) => { const d = Math.hypot(nx[k] - nx[s], ny[k] - ny[s]); return d > 70 && d < 320 && owner[k] < 0; });
+    for (let f = 0; f < 6; f++) {
+      const ang = (f / 6) * Math.PI * 2 + si; let best = -1, bd = -1e9;
+      near.forEach((k) => { if (owner[k] >= 0) return; const a = Math.atan2(ny[k] - ny[s], nx[k] - nx[s]); const sc = Math.cos(a - ang) * 300 - Math.hypot(nx[k] - nx[s], ny[k] - ny[s]) * 0.4; if (sc > bd) { bd = sc; best = k; } });
+      if (best < 0) continue;
+      const fi = heads.length; heads.push(best); feederSub.push(si); owner[best] = fi;
+    }
+  });
+  let frontier = [...heads];
+  let guard = 0;
+  while (frontier.length && guard++ < 600) {
+    for (let q = frontier.length - 1; q > 0; q--) { const r = Math.floor(rnd() * (q + 1)); [frontier[q], frontier[r]] = [frontier[r], frontier[q]]; }
+    const next = new Set();
+    frontier.forEach((k) => { nbrs(k).forEach((n) => { if (owner[n] < 0 && rnd() < 0.55) { owner[n] = owner[k]; parent[n] = k; depth[n] = depth[k] + 1; next.add(n); } }); if (nbrs(k).some((n) => owner[n] < 0)) next.add(k); });
+    frontier = [...next];
+  }
+  const children = Array.from({ length: N }, () => []);
+  for (let k = 0; k < N; k++) if (parent[k] >= 0) children[parent[k]].push(k);
+  const order = [...Array(N).keys()].filter((k) => owner[k] >= 0).sort((a, b) => depth[b] - depth[a]);
+  const size = new Int32Array(N); order.forEach((k) => { size[k] += 1; if (parent[k] >= 0) size[parent[k]] += size[k]; });
+
+  // street spans of each feeder's tree; which spans carry HV is decided once the customers are known (below)
+  const edges = [], edgeOf = new Int32Array(N).fill(-1);
+  for (let k = 0; k < N; k++) if (parent[k] >= 0) {
+    const e = { a: parent[k], b: k, path: getWire(parent[k], k), backbone: false, txi: -1, attr: null, u: 0, acc: rnd() };
+    edgeOf[k] = edges.length; edges.push(e);
+  }
+  // buildings, lot by lot inside each block
+  const buildings = [], parks = [];
+  const subYards = subs.map((k) => { const [bw, bh] = blockAt(k); const yw = Math.min(90, bw - 34), yd = Math.min(68, bh - 34); const cx = bx(k) + 17 + yw / 2, cy = by(k) + 17 + yd / 2; const [x, y] = warp(cx, cy), [ex, ey] = warp(cx + 1, cy); return { x, y, w: yw, d: yd, rot: Math.atan2(ey - y, ex - x) }; });
+  const subPts = subYards.map((s) => [s.x, s.y]);
+  for (let j = 0; j < rows - 1; j++) for (let i = 0; i < cols - 1; i++) {
+    const x0 = X[i] + 13, x1 = X[i + 1] - 13, y0 = Y[j] + 13, y1 = Y[j + 1] - 13;
+    if (x1 - x0 < 16 || y1 - y0 < 16) continue;
+    const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+    if (rnd() < 0.07) { parks.push([[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map(([a, b]) => warp(a, b))); continue; }
+    const dt = downtown(...warp(cx, cy));
+    const lotLen = dt > 0.55 ? 34 + rnd() * 30 : 16 + rnd() * 10;
+    const horiz = x1 - x0 >= y1 - y0;
+    const L = horiz ? x1 - x0 : y1 - y0, D = horiz ? y1 - y0 : x1 - x0;
+    const n = Math.max(1, Math.round(L / lotLen)), rowsAcross = D > 46 && dt < 0.55 ? 2 : 1;
+    for (let a = 0; a < n; a++) for (let b = 0; b < rowsAcross; b++) {
+      if (rnd() < 0.08) continue;
+      const la = L / n, lb = D / rowsAcross;
+      const fw = la * (0.62 + rnd() * 0.3), fd = lb * (rowsAcross === 2 ? 0.6 + rnd() * 0.25 : 0.7 + rnd() * 0.25);
+      const ca = (horiz ? x0 : y0) + la * (a + 0.5), cb = (horiz ? y0 : x0) + lb * (b + 0.5) + (rowsAcross === 2 ? (b === 0 ? -1 : 1) * (lb - fd) * 0.4 : 0);
+      const lx = horiz ? ca : cb, ly = horiz ? cb : ca;
+      const [wx, wy] = warp(lx, ly), [ex, ey] = warp(lx + 1, ly);
+      if (nearArterial(wx, wy, 22 + Math.max(fw, fd) * 0.5) || subYards.some((s) => Math.abs(s.x - wx) < s.w / 2 + 6 + Math.max(fw, fd) / 2 && Math.abs(s.y - wy) < s.d / 2 + 6 + Math.max(fw, fd) / 2)) continue;
+      const f = field(wx, wy);
+      let h;
+      if (dt > 0.55 && rnd() < 0.85) h = 18 + rnd() * 30 + (rnd() < 0.22 * dt ? 40 + rnd() * 90 : 0);
+      else if (dt > 0.3 && rnd() < 0.4) h = 12 + rnd() * 16;
+      else h = 5 + rnd() * 6 + (rnd() < 0.25 ? 3 : 0);
+      const kind = h > 18 ? 1 : 0;
+      const solar = kind === 0 && rnd() < 0.12 + f.solar * 0.2 ? 1 : 0; // spread thinly over most streets, a little more where it's sunnier
+      buildings.push({ x: wx, y: wy, w: horiz ? fw : fd, d: horiz ? fd : fw, h, rot: Math.atan2(ey - wy, ex - wx), kind, solar, seed: rnd(), attr: f });
+    }
+  }
+  // service lines: every premises is fed from the nearest point on its street's low-voltage wire
+  const CELL = 40, hashPts = new Map(), hk = (x, y) => Math.floor(x / CELL) + ',' + Math.floor(y / CELL);
+  edges.forEach((e, ei) => { e.path.pts.forEach(([x, y]) => { const key = hk(x, y); let a = hashPts.get(key); if (!a) hashPts.set(key, (a = [])); a.push(x, y, ei); }); });
+  const drops = [];
+  buildings.forEach((b) => {
+    if (b.kind > 1.5) return;
+    const ci = Math.floor(b.x / CELL), cj = Math.floor(b.y / CELL); let best = 1e9, bx_ = 0, by_ = 0, be = -1;
+    for (let di = -2; di <= 2; di++) for (let dj = -2; dj <= 2; dj++) { const a = hashPts.get((ci + di) + ',' + (cj + dj)); if (!a) continue; for (let q = 0; q < a.length; q += 3) { const d = Math.hypot(a[q] - b.x, a[q + 1] - b.y); if (d < best) { best = d; bx_ = a[q]; by_ = a[q + 1]; be = a[q + 2]; } } }
+    if (be >= 0 && best < 160) { drops.push({ x0: bx_, y0: by_, x1: b.x, y1: b.y, h1: Math.min(b.h * 0.85, 7), edge: be, ph: rnd() }); b.edge = be; }
+  });
+  // Distribution transformers. Walking each feeder from its far ends back toward the substation, a pole-top
+  // transformer goes in once the customers gathered reach about 60, or the LV run would pass about 400 m. Each
+  // transformer's LV network is everything below it up to the next transformer. HV runs from the substation
+  // only as far as the last transformer on each branch; along those streets the LV is underbuilt on the same poles.
+  const dem = new Float32Array(N), accD = new Float32Array(N), reach = new Float32Array(N);
+  buildings.forEach((b) => { if (b.edge !== undefined) dem[edges[b.edge].b] += b.kind === 1 ? 2.5 : 1; });
+  const txs = [], txAt = new Int32Array(N).fill(-1), txOf = new Int32Array(N).fill(-1);
+  const TX_CUST = 60, TX_REACH = 400;
+  order.forEach((k) => {
+    accD[k] += dem[k];
+    const placeHere = accD[k] > 0 && (accD[k] >= TX_CUST || reach[k] >= TX_REACH || parent[k] < 0);
+    if (placeHere) {
+      const ei = edgeOf[k], e = ei >= 0 ? edges[ei] : edges[edgeOf[children[k][0]]];
+      const [x, y, dx, dy] = ei >= 0 ? at(e.path, Math.max(0, 1 - 14 / e.path.len)) : at(e.path, Math.min(1, 14 / e.path.len));
+      txAt[k] = txs.length; txs.push({ x: x - dy * 3, y: y + dx * 3, node: k, attr: null, u: 0, n: 0 });
+    } else if (parent[k] >= 0) {
+      const pk = parent[k]; accD[pk] += accD[k]; reach[pk] = Math.max(reach[pk], reach[k] + edges[edgeOf[k]].path.len);
+    }
+  });
+  const hvNeed = new Uint8Array(N);
+  order.forEach((k) => { if (txAt[k] >= 0) hvNeed[k] = 1; if (hvNeed[k] && parent[k] >= 0) hvNeed[parent[k]] = 1; });
+  [...order].reverse().forEach((k) => { txOf[k] = txAt[k] >= 0 ? txAt[k] : parent[k] >= 0 ? txOf[parent[k]] : -1; const ei = edgeOf[k]; if (ei >= 0) { edges[ei].backbone = !!hvNeed[k]; edges[ei].txi = txOf[k]; } });
+  buildings.forEach((b) => { b.tx = b.edge !== undefined ? txOf[edges[b.edge].b] : -1; });
+  // Hotspots, so every red patch has a visible cause: a few LV networks where nearly every roof has solar (reverse
+  // flow and voltage rise at midday), and a few where many households charge EVs (overload at the evening peak
+  // and overnight). The rest of the city stays mostly within limits.
+  const custOf = new Int32Array(txs.length); buildings.forEach((b) => { if (b.tx >= 0) custOf[b.tx]++; });
+  const inner = (t) => t.x > 500 && t.y > 400 && t.x < WW - 500 && t.y < WH - 400;
+  const pickSpread = (n, taken) => { const out = []; const cand = txs.map((t, i) => i).filter((i) => custOf[i] >= 30 && inner(txs[i]) && !taken.includes(i)).sort(() => rnd() - 0.5); for (const i of cand) { if (out.length >= n) break; if ([...out, ...taken].every((o) => Math.hypot(txs[o].x - txs[i].x, txs[o].y - txs[i].y) > 650)) out.push(i); } return out; };
+  const solarHot = pickSpread(5, []), evHot = pickSpread(5, solarHot);
+  buildings.forEach((b) => { if (b.kind === 0 && solarHot.includes(b.tx)) b.solar = rnd() < 0.45 ? 1 : 0; else if (b.kind === 0 && b.solar && rnd() < 0.1) b.solar = 0; });
+  let evCount = null;
+  const computeLoads = () => {
+  // loads from the premises: each transformer sums what its own customers draw, export and charge
+  const acc = txs.map(() => ({ base: 0, solar: 0, ev: 0, n: 0 }));
+  buildings.forEach((b) => { if (b.tx === undefined || b.tx < 0) return; const a = acc[b.tx], w = b.kind === 1 ? 2.5 : 1; a.base += b.attr.base * w; a.solar += (b.solar ? 1.25 : 0.1 * b.attr.solar) * w; a.ev += b.attr.ev * w; a.n += w; });
+  txs.forEach((t, i) => { const a = acc[i]; t.n = a.n; t.attr = a.n ? { base: Math.min(1, a.base / a.n) * 0.72, solar: Math.min(1, a.solar / a.n * 1.4), ev: Math.min(1.3, a.ev / a.n * 0.45 + (evCount ? evCount[i] * 0.3 : 0)) } : field(t.x, t.y); });
+  // LV wires carry their transformer's load; HV feeders add up every transformer downstream, weighted by customers
+  const agg = Array.from({ length: N }, () => ({ base: 0, solar: 0, ev: 0, n: 0 }));
+  order.forEach((k) => { const g = agg[k]; const ti = txAt[k]; if (ti >= 0) { const t = txs[ti], w = Math.max(1, t.n); g.base += t.attr.base * w; g.solar += t.attr.solar * w; g.ev += t.attr.ev * w; g.n += w; } if (parent[k] >= 0) { const p = agg[parent[k]]; p.base += g.base; p.solar += g.solar; p.ev += g.ev; p.n += g.n; } });
+  edges.forEach((e) => { if (!e.backbone) { e.attr = e.txi >= 0 ? txs[e.txi].attr : field(...at(e.path, 0.5)); return; } const g = agg[e.b]; e.attr = g.n ? { base: Math.min(1, g.base / g.n * 1.05), solar: g.solar / g.n * 0.95, ev: g.ev / g.n * 0.95 } : field(...at(e.path, 0.5)); });
+    edges.forEach((e) => { e.lvAttr = e.txi >= 0 ? txs[e.txi].attr : e.attr; });
+    return agg;
+  };
+  let agg = computeLoads();
+  // subtransmission: a bulk supply point off the edge of the city feeds the zone substations over tower lines,
+  // joined as a minimum spanning tree so every zone substation has a supply
+  const subTot = subs.map(() => ({ base: 0, solar: 0, ev: 0, n: 0 }));
+  heads.forEach((h, fi) => { const g = agg[h], t = subTot[feederSub[fi]]; t.base += g.base; t.solar += g.solar; t.ev += g.ev; t.n += g.n; });
+  // the tower lines follow the streets (shortest route on the grid), on the opposite verge to the distribution poles
+  const route = (a, b) => { const prev = new Int32Array(N).fill(-2); prev[a] = -1; const q = [a]; for (let h = 0; h < q.length && prev[b] === -2; h++) nbrs(q[h]).forEach((n) => { if (prev[n] === -2) { prev[n] = q[h]; q.push(n); } }); const seq = []; for (let k = b; k >= 0; k = prev[k]) seq.push(k); return seq.reverse(); };
+  const streetLine = (seq) => { const pts = []; for (let i = 0; i + 1 < seq.length; i++) { const w = warpedLine(bx(seq[i]) - OFF, by(seq[i]) - OFF, bx(seq[i + 1]) - OFF, by(seq[i + 1]) - OFF); (i ? w.pts.slice(1) : w.pts).forEach((q) => pts.push(q)); } return mkPath(pts); };
+  const bsp = nearestNode(0.99, 0.06);
+  const tnodes = [bsp, ...subs], inT = [0], subLinks = [];
+  while (inT.length < tnodes.length) { let best = [1e9, 0, 0]; inT.forEach((a) => tnodes.forEach((q, b) => { if (inT.includes(b)) return; const d = Math.abs(nx[q] - nx[tnodes[a]]) + Math.abs(ny[q] - ny[tnodes[a]]); if (d < best[0]) best = [d, a, b]; })); inT.push(best[2]); subLinks.push([streetLine(route(tnodes[best[1]], tnodes[best[2]])), null, subTot[best[2] - 1]]); }
+  subLinks.forEach((l) => { const g = l[2]; l[2] = g.n ? { base: Math.min(1, g.base / g.n), solar: g.solar / g.n, ev: g.ev / g.n } : { base: 0.5, solar: 0.2, ev: 0.2 }; });
+  // zone substation compounds: a gravel pad, two power transformers (66/11 kV) and the control and switch building.
+  // The steelwork (gantry, busbars, bushings, fence, masts) is drawn as lines with the poles further down.
+  const subAttr = subTot.map((g) => (g.n ? { base: Math.min(1, g.base / g.n), solar: g.solar / g.n, ev: g.ev / g.n } : { base: 0.5, solar: 0.2, ev: 0.2 }));
+  subYards.forEach((Y_, si) => {
+    const c = Math.cos(Y_.rot), sn = Math.sin(Y_.rot), loc = (u, v) => [Y_.x + c * u - sn * v, Y_.y + sn * u + c * v], su = Y_.w / 90, sv = Y_.d / 68;
+    buildings.push({ x: Y_.x, y: Y_.y, w: Y_.w, d: Y_.d, h: 0.4, rot: Y_.rot, kind: 2, solar: 0, seed: 0, attr: subAttr[si] });
+    [-15, 15].forEach((u) => { const [x, y] = loc(u * su, 4 * sv); buildings.push({ x, y, w: 11 * su, d: 8 * sv, h: 7, rot: Y_.rot, kind: 3, solar: 0, seed: 0, attr: subAttr[si] }); });
+    const [x, y] = loc(-18 * su, 24 * sv); buildings.push({ x, y, w: 30 * su, d: 11 * sv, h: 5, rot: Y_.rot, kind: 0, solar: 0, seed: 0.66, attr: subAttr[si], plant: 1 });
+  });
+  txs.forEach((t) => buildings.push({ x: t.x, y: t.y, w: 4, d: 4, h: 4.5, rot: 0, kind: 3, solar: 0, seed: 0, attr: t.attr }));
+
+  // normally-open points: where two different feeders' HV lines meet on a street, one open switch per pair
+  const ties = [], tiedPairs = new Set();
+  for (let k = 0; k < N; k++) {
+    const ek = edgeOf[k]; if (ek < 0 || !edges[ek].backbone) continue;
+    nbrs(k).forEach((n) => { const en = edgeOf[n]; if (n < k || en < 0 || !edges[en].backbone || owner[n] === owner[k]) return;
+      const key = Math.min(owner[n], owner[k]) + ':' + Math.max(owner[n], owner[k]); if (tiedPairs.has(key)) return; tiedPairs.add(key);
+      const path = getWire(k, n), [x, y] = at(path, 0.5); ties.push({ path, x, y }); });
+  }
+  // every other street still has poles: an LV run off the nearest feeder span, ending at an open point
+  const spurs = [], tieKey = new Set(ties.map((t) => t.path));
+  for (let k = 0; k < N; k++) nbrs(k).forEach((n) => {
+    if (n < k || parent[n] === k || parent[k] === n) return;
+    const path = getWire(k, n); if (tieKey.has(path)) return;
+    spurs.push({ path, ei: edgeOf[k] >= 0 ? edgeOf[k] : edgeOf[n] });
+  });
+  // community battery farm: a fenced lot of battery containers on the park nearest the sunniest streets. It soaks up
+  // their midday solar and gives it back at the evening peak, connected to the nearest pole by an underground cable.
+  let farm = null;
+  if (parks.length && solarHot.length) {
+    const hot = txs[solarHot[0]]; let bi = 0, bd = 1e9;
+    parks.forEach((poly, i) => { const cx = poly.reduce((a, q) => a + q[0], 0) / 4, cy = poly.reduce((a, q) => a + q[1], 0) / 4, d = Math.hypot(cx - hot.x, cy - hot.y); if (d < bd) { bd = d; bi = i; } });
+    const poly = parks.splice(bi, 1)[0], cx = poly.reduce((a, q) => a + q[0], 0) / 4, cy = poly.reduce((a, q) => a + q[1], 0) / 4;
+    const rot = Math.atan2(poly[1][1] - poly[0][1], poly[1][0] - poly[0][0]), w = Math.hypot(poly[1][0] - poly[0][0], poly[1][1] - poly[0][1]) - 8, d = Math.hypot(poly[3][0] - poly[0][0], poly[3][1] - poly[0][1]) - 8;
+    const c = Math.cos(rot), sn = Math.sin(rot), loc = (u, v) => [cx + c * u - sn * v, cy + sn * u + c * v];
+    const cont = [], cols_ = Math.max(2, Math.min(6, Math.floor((w - 14) / 14))), rows_ = Math.max(1, Math.min(3, Math.floor((d - 20) / 16)));
+    buildings.push({ x: cx, y: cy, w, d, h: 0.4, rot, kind: 2, solar: 0, seed: 0, attr: { base: 0.3, solar: 0, ev: 0 } });
+    for (let i = 0; i < cols_; i++) for (let j = 0; j < rows_; j++) { const u = (i - (cols_ - 1) / 2) * 14, v = (j - (rows_ - 1) / 2) * 16 + 4, [x, y] = loc(u, v); cont.push([x, y]); buildings.push({ x, y, w: 11, d: 5, h: 5, rot, kind: 3, solar: 0, seed: 0, attr: { base: 0.35, solar: 0, ev: 0 } }); }
+    const [kx, ky] = loc(-w / 2 + 8, -d / 2 + 7); buildings.push({ x: kx, y: ky, w: 6, d: 6, h: 4, rot, kind: 3, solar: 0, seed: 0, attr: { base: 0.35, solar: 0, ev: 0 } }); // inverter and pad transformer
+    let best = null, be = 1e9; edges.forEach((e) => e.path.pts.forEach(([x, y]) => { const dd = Math.hypot(x - kx, y - ky); if (dd < be) { be = dd; best = [x, y]; } }));
+    farm = { x: cx, y: cy, w, d, rot, cont, kiosk: [kx, ky], cable: mkPath([[kx, ky], best || [kx, ky]]) };
+  }
+  // overlay elements
+  const placed = [];
+  const free = (x, y, d) => placed.every((p) => Math.hypot(p[0] - x, p[1] - y) > d);
+  const ders = [];
+  // home batteries: about a third of solar homes have one, a wall cabinet on the side of the house; only a spaced-out
+  // subset also carries the floating symbol, so the badges never crowd
+  buildings.forEach((b) => { if (b.kind === 0 && b.solar && rnd() < 0.34) {
+    const c = Math.cos(b.rot), sn = Math.sin(b.rot), u = b.w / 2 + 0.7, v = b.d * 0.18;
+    const badge = free(b.x, b.y, 70); if (badge) placed.push([b.x, b.y]);
+    ders.push({ kind: 'battery', x: b.x + c * u - sn * v, y: b.y + sn * u + c * v, dx: c, dy: sn, h: b.h, badge, ph: rnd() }); } });
+  const leaves = edges.filter((e) => children[e.b].length === 0 && !e.backbone);
+  for (let n = 0; n < 12 && leaves.length; n++) { const e = leaves.splice(Math.floor(rnd() * leaves.length), 1)[0]; const [x, y] = at(e.path, 1); if (free(x, y, 90)) { placed.push([x, y]); ders.push({ kind: 'connection', x, y }); } }
+  const chargers = [];
+  const cand = [...Array(N).keys()].filter((k) => owner[k] >= 0 && !subs.includes(k) && nbrs(k).length >= 2 && nx[k] > 0 && ny[k] > 0 && nx[k] < WW && ny[k] < WH).sort(() => rnd() - 0.5);
+  evHot.forEach((ti) => { let n = 0; for (const k of cand) { if (n >= 6) break; if (txOf[k] === ti && free(nx[k], ny[k], 36)) { placed.push([nx[k], ny[k]]); chargers.push(k); n++; } } });
+  for (const k of cand) { if (chargers.length >= 70) break; const f = field(nx[k], ny[k]); if (rnd() < 0.2 + f.ev * 0.8 && free(nx[k], ny[k], 80)) { placed.push([nx[k], ny[k]]); chargers.push(k); } }
+
+  evCount = new Int32Array(txs.length); chargers.forEach((k) => { if (txOf[k] >= 0) evCount[txOf[k]]++; });
+  agg = computeLoads();
+  const chargerPos = new Map(chargers.map((k) => [k, warp(bx(k) - 12, by(k) - 12)]));
+  // each feeder leaves its zone substation as its own overhead line: the exits fan out along the side of the yard
+  // that faces the feeder's area, step out past the fence, then follow the streets to the feeder's first pole
+  const perSub = subs.map(() => 0), subWireUse = [];
+  const subWire = heads.map((h, fi) => {
+    const si = feederSub[fi], Y_ = subYards[si], c = Math.cos(Y_.rot), sn = Math.sin(Y_.rot), hw = Y_.w / 2, hd = Y_.d / 2;
+    const toL = ([x, y]) => [c * (x - Y_.x) + sn * (y - Y_.y), -sn * (x - Y_.x) + c * (y - Y_.y)], toW = (u, v) => [Y_.x + c * u - sn * v, Y_.y + sn * u + c * v];
+    const k0 = subs[si], corners = [k0, k0 + 1, k0 + cols, k0 + cols + 1];
+    const use = (subWireUse[si] ||= [0, 0, 0, 0]), ci = corners.map((q, i) => [route(q, h).length + 2.5 * use[i], i]).sort((x, y) => x[0] - y[0])[0][1]; use[ci]++;
+    const line = streetLine(route(corners[ci], h)), first = line.pts[0] || warp(bx(h) + OFF, by(h) + OFF), [fu, fv] = toL(first), k = perSub[si]++;
+    const off = ((k % 6) - 2.5) / 6 * 0.8, side = Math.abs(fu) / hw > Math.abs(fv) / hd ? 'u' : 'v';
+    const [a, b] = side === 'u' ? [[Math.sign(fu) * (hw - 3), off * Y_.d], [Math.sign(fu) * (hw + 9), off * Y_.d]] : [[off * Y_.w, Math.sign(fv) * (hd - 3)], [off * Y_.w, Math.sign(fv) * (hd + 9)]];
+    const p0 = toW(...a), p1 = toW(...b);
+    return [p0, warp(bx(h) + OFF, by(h) + OFF), edgeOf[children[h][0]] >= 0 ? edgeOf[children[h][0]] : 0, mkPath([p0, p1, first, ...line.pts]), h];
+  });
+  const exits = subWire.map(([, , ei, path, h]) => ({ path, h, attr: edges[ei].attr, lvAttr: edges[ei].lvAttr, backbone: true, acc: 0, u: 0, exit: true }));
+  return { cols, rows, N, X, Y, nx, ny, nbrs, getPath, arterials, drops, farm, subLinks, subYards, subAttr, ties, exits, heads, feederSub, txOf, solarHot, evHot, chargerPos, subWire, subPts, subs, edges, spurs, edgeOf, children, txs, buildings, parks, ders, chargers };
+}
+
+// ---------- ground textures ----------
+const TS = 1.4;
+function paintGround(net) {
+  const w = Math.round(WW * TS), h = Math.round(WH * TS);
+  const mk = () => { const c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d'); x.scale(TS, TS); x.lineCap = 'round'; x.lineJoin = 'round'; return [c, x]; };
+  const [cA, xA] = mk(), [cB, xB] = mk(), [cC, xC] = mk();
+  const stroke = (x, path, width, style) => { x.strokeStyle = style; x.lineWidth = width; x.beginPath(); path.pts.forEach(([px, py], i) => (i ? x.lineTo(px, py) : x.moveTo(px, py))); x.stroke(); };
+  // streets: kerb band at half value, carriageway at full value
+  xC.fillStyle = 'rgb(0,255,0)'; net.parks.forEach((poly) => { xC.beginPath(); poly.forEach(([px, py], i) => (i ? xC.lineTo(px, py) : xC.moveTo(px, py))); xC.closePath(); xC.fill(); });
+  const streets = [];
+  for (let k = 0; k < net.N; k++) net.nbrs(k).forEach((n) => { if (n > k) streets.push(net.getPath(k, n)); });
+  streets.forEach((p) => stroke(xC, p, 16, 'rgb(128,0,0)'));
+  net.arterials.forEach((p) => stroke(xC, p, 24, 'rgb(128,0,0)'));
+  streets.forEach((p) => stroke(xC, p, 13, 'rgb(255,0,0)'));
+  net.arterials.forEach((p) => stroke(xC, p, 21, 'rgb(255,0,0)'));
+  net.arterials.forEach((p) => { xC.setLineDash([10, 12]); stroke(xC, p, 1, 'rgb(255,0,255)'); xC.setLineDash([]); });
+  const col = (a) => `rgb(${Math.round(a.base * 255)},${Math.round(a.solar * 255)},${Math.round(a.ev * 255)})`;
+  [false, true].forEach((bb) => net.edges.filter((e) => e.backbone === bb).forEach((e) => {
+    stroke(xA, e.path, bb ? 5 : 3, col(e.lvAttr)); // the ground shows the local LV network's load
+    stroke(xB, e.path, bb ? 5 : 3, `rgb(${bb ? 255 : 150},0,0)`);
+  }));
+  net.drops.forEach((dr) => { const e = net.edges[dr.edge]; [[xA, col(e.lvAttr)], [xB, 'rgb(100,0,0)']].forEach(([x, c]) => { x.strokeStyle = c; x.lineWidth = 1.3; x.beginPath(); x.moveTo(dr.x0, dr.y0); x.lineTo(dr.x1, dr.y1); x.stroke(); }); });
+  net.ties.forEach((t) => { [xA, xB].forEach((x) => x.setLineDash([6, 6])); stroke(xA, t.path, 2, 'rgb(90,90,90)'); stroke(xB, t.path, 2, 'rgb(110,0,0)'); [xA, xB].forEach((x) => x.setLineDash([])); });
+  if (net.farm) { [xA, xB].forEach((x) => x.setLineDash([5, 4])); stroke(xA, net.farm.cable, 2.4, 'rgb(90,40,40)'); stroke(xB, net.farm.cable, 2.4, 'rgb(200,0,0)'); [xA, xB].forEach((x) => x.setLineDash([])); }
+  net.subWire.forEach(([, , ei, path]) => { const e = net.edges[ei] || net.edges[0]; stroke(xA, path, 3.6, col(e.attr)); stroke(xB, path, 3.6, 'rgb(230,0,0)'); return; [[xA, col(e.attr)], [xB, 'rgb(255,0,0)']].forEach(([x, c]) => { x.strokeStyle = c; x.lineWidth = 3.2; x.beginPath(); x.moveTo(sx, sy); x.lineTo(wx, wy); x.stroke(); }); });
+  const gc = document.createElement('canvas'); gc.width = Math.round(w / 2); gc.height = Math.round(h / 2);
+  const gx = gc.getContext('2d'); gx.filter = `blur(${Math.round(11 * TS / 2)}px)`; gx.drawImage(cA, 0, 0, gc.width, gc.height);
+  return { cA, cB, cC, gc };
+}
+
+// ---------- shaders ----------
+const COMMON = `
+uniform float uW, uH, uHour, uTime, uSun, uRad, uMemOn, uFogNear, uFogFar;
+uniform vec3 uCur, uRov0, uRov1, uBg, uLot;
+uniform vec4 uOut[3];
+float outage(vec2 p){ float o = 0.0; for (int i = 0; i < 3; i++) o = max(o, uOut[i].w * (1.0 - smoothstep(uOut[i].z * 0.75, uOut[i].z, length(p - uOut[i].xy)))); return o; }
+uniform float uDay, uOutline;
+uniform sampler2D uMem;
+float sq(float v){ return v * v; } // GLSL pow() is undefined for a negative base, so square explicitly
+float evening(float h){ return exp(-sq((h-18.6)/2.6)) + 0.4*exp(-sq((h-7.8)/1.6)); }
+float evCharge(float h){ float x = mod(h+12.0,24.0); return exp(-sq((x-13.5)/3.0)) + 0.45*exp(-sq((h-18.8)/1.2)); }
+float load(vec3 a){ return a.x*(0.75+0.55*evening(uHour)) + a.z*0.85*evCharge(uHour) - a.y*1.9*uSun; }
+vec3 cap(float u){
+  vec3 c = vec3(0.039,0.702,0.420);
+  c = mix(c, vec3(0.902,0.757,0.322), step(0.70,u));
+  c = mix(c, vec3(0.902,0.471,0.208), step(0.85,u));
+  c = mix(c, vec3(0.808,0.102,0.114), step(1.00,u));
+  c = mix(c, vec3(0.753,0.149,0.827), step(1.25,u));
+  c = mix(c, vec3(0.298,0.114,0.584), step(1.50,u));
+  return c;
+}
+float spot(vec3 s, vec2 p){ float d = length(p - s.xy)/uRad; return s.z*(1.0 - smoothstep(0.3, 1.0, d)); }
+float reveal(vec2 p){
+  float r = max(max(spot(uCur,p), spot(uRov0,p)), spot(uRov1,p));
+  return max(r, texture2D(uMem, vec2(p.x/uW, p.y/uH)).r * 0.6 * uMemOn) * (1.0 - 0.9 * outage(p));
+}
+float hash3(vec3 v){ return fract(sin(dot(v, vec3(12.9898,78.233,37.719)))*43758.5453); }
+vec3 fogged(vec3 c, vec3 w){ float f = smoothstep(uFogNear, uFogFar, length(w - cameraPosition)); return mix(c, uBg, f); }
+`;
+const GROUND_VS = `varying vec3 vW; void main(){ vec4 w = modelMatrix*vec4(position,1.0); vW = w.xyz; gl_Position = projectionMatrix*viewMatrix*w; }`;
+const GROUND_FS = `
+precision highp float;
+uniform sampler2D uA, uB, uG, uC;
+varying vec3 vW;
+${COMMON}
+void main(){
+  vec2 p = vW.xz;
+  vec2 uv = vec2(p.x/uW, 1.0 - p.y/uH);
+  vec4 A = texture2D(uA, uv), B = texture2D(uB, uv), G = texture2D(uG, uv), C = texture2D(uC, uv);
+  float rev = reveal(p);
+  vec3 lot = uLot;
+  // parks: a faint tint at night, a real grass green by day
+  vec3 g = mix(lot, mix(lot + vec3(-0.01,0.03,0.006) * 0.4, mix(vec3(0.27,0.37,0.24), lot * vec3(0.93,0.97,0.92), uOutline), uDay), C.g);
+  float kerb = smoothstep(0.2,0.5,C.r) * (1.0 - smoothstep(0.55,0.85,C.r));
+  g = mix(g, lot * mix(0.6, mix(0.78, 0.93, uOutline), uDay), smoothstep(0.6,0.95,C.r));
+  g = mix(g, mix(lot + 0.03, lot * 1.12, uDay), kerb);
+  g = mix(g, mix(lot + 0.06, lot * 1.25, uDay), C.b * 0.6);
+
+  vec3 attr = A.rgb / max(A.a, 0.004);
+  float kind = B.r / max(B.a, 0.004);
+  float au = abs(load(attr));
+  vec3 gattr = G.rgb / max(G.a, 0.004);
+  float gu = abs(load(gattr));
+  float stress = smoothstep(0.85, 1.25, gu);
+  // constraints shimmer through the fog everywhere; the spotlight shows the full picture
+  float pulse = 0.6 + 0.4 * sin(uTime * 2.0 + p.x * 0.011 + p.y * 0.013);
+  // only a faint wash on the ground; the load colour itself is carried by the wires and the flow along them
+  float gw = min(1.0, G.a * 6.0) * ((0.04 + 0.14 * stress) * rev);
+  vec3 c = mix(g + cap(gu) * gw, mix(g, cap(gu), min(1.0, gw * 0.7)), uDay);
+  c += vec3(0.02) * rev * (1.0 - uDay);
+
+  vec3 fogLine = mix(lot + (kind > 0.8 ? 0.17 : 0.12), lot * (kind > 0.8 ? 0.42 : 0.55), uDay);
+  if (kind < 0.3) fogLine = mix(lot + 0.16, lot * 0.35, uDay);
+  else if (kind < 0.45) fogLine = mix(lot + 0.07, lot * 0.7, uDay);
+  vec3 lineCol = mix(fogLine, cap(au) * mix(1.0 + 0.3 * smoothstep(0.85,1.25,au), 0.85, uDay), rev);
+  // up close the painted lines would go soft and furry, so cut them at the half-coverage contour with a pixel-wide
+  // edge; far away (texels smaller than a pixel) keep the plain coverage so thin lines don't break up
+  float fwA = fwidth(A.a), crisp = smoothstep(0.5 - max(fwA, 0.02), 0.5 + max(fwA, 0.02), A.a);
+  float close = 1.0 - smoothstep(0.06, 0.3, fwA);
+  // the network itself lives on the poles and wires above; on the ground it leaves only a faint trace under
+  // each wire, and the load shows as the soft glow around it
+  c = mix(c, lineCol, 0.22 * mix(A.a, crisp, close));
+
+  float edge = smoothstep(0.0, 260.0, min(min(p.x, uW - p.x), min(p.y, uH - p.y)));
+  c = mix(uBg, fogged(c, vW), edge);
+  gl_FragColor = vec4(c, 1.0);
+}`;
+const BLD_VS = `
+attribute vec4 aInfo; attribute vec4 aSize; attribute vec3 aLoad; attribute float aLit;
+varying vec3 vW, vN, vLn, vL, vLoad; varying vec4 vInfo, vSize; varying float vLit;
+void main(){
+  vec4 w = modelMatrix * instanceMatrix * vec4(position, 1.0);
+  vW = w.xyz; vN = normalize(mat3(modelMatrix * instanceMatrix) * normal); vLn = normal; vL = position;
+  vInfo = aInfo; vSize = aSize; vLoad = aLoad; vLit = aLit;
+  gl_Position = projectionMatrix * viewMatrix * w;
+}`;
+const BLD_FS = `
+precision highp float;
+// sun shadows on walls and roofs: march from the surface toward the sun over the building height map
+uniform sampler2D uHG; uniform vec2 uHGs; uniform vec3 uSunD;
+float sunShadow(vec3 p, vec3 n){
+  vec3 L = normalize(uSunD); if (dot(n, L) <= 0.0) return 0.0;
+  vec3 q = p + n * 3.0; float hl = max(length(L.xz), 1e-3); vec2 u = L.xz / hl; float slope = L.y / hl;
+  for (int i = 1; i < 30; i++) {
+    float d = float(i) * 4.5, z = q.y + slope * d; if (z > 175.0) break;
+    vec2 g = (q.xz + u * d) / 8.0; if (g.x < 0.0 || g.y < 0.0 || g.x >= uHGs.x || g.y >= uHGs.y) break;
+    if (texture2D(uHG, (floor(g) + 0.5) / uHGs).r > z + 0.8) return 1.0;
+  }
+  return 0.0;
+}
+
+varying float vLit;
+uniform float uFlow, uOcc;
+varying vec3 vW, vN, vLn, vL, vLoad; varying vec4 vInfo, vSize;
+${COMMON}
+void main(){
+  vec2 p = vInfo.xy; float h = vInfo.z, kind = vInfo.w;
+  float w = vSize.x, dd = vSize.y, solar = vSize.z, seed = vSize.w;
+  float au = abs(load(vLoad)), stress = smoothstep(0.85, 1.2, au);
+  float rev = reveal(p);
+  float night = 1.0 - smoothstep(0.0, 0.25, uSun);
+  vec3 n = normalize(vN);
+  float sa = 3.14159 * (uHour - 6.0) / 12.0;
+  vec3 sunDir = normalize(vec3(cos(sa), 0.25 + 0.9 * uSun, -0.35));
+  float lam = max(dot(n, sunDir), 0.0) * uSun;
+  vec3 wall = uLot * 1.08 + vec3(0.004,0.006,0.012) * (1.0 - uDay);
+  vec3 c = wall * (0.78 + 0.22 * max(n.y, 0.0)) + (uLot * 0.6 + vec3(0.10,0.08,0.05)) * lam;
+
+  if (kind > 2.5) {
+    c = mix(mix(uLot + 0.13, uLot * 0.45, uDay), cap(au) * (0.75 + 0.5 * stress), rev);
+    c += cap(au) * rev * 0.3 * stress * (0.5 + 0.5 * sin(uTime * 4.0 + p.x)) * (1.0 - 0.6 * uDay);
+  } else if (kind > 1.5) {
+    vec2 rr = vec2(vL.x * w, vL.z * dd);
+    float e = min(w * 0.5 - abs(rr.x), dd * 0.5 - abs(rr.y));
+    c = uLot * 1.5 + 0.05;
+    c = mix(c, mix(vec3(0.8), uLot * 0.3, uDay), (1.0 - smoothstep(0.3, 1.0, e)) * step(0.5, vLn.y));
+  } else if (vLn.y > 0.5) {
+    vec2 rr = vec2(vL.x * w, vL.z * dd);
+    float e = min(w * 0.5 - abs(rr.x), dd * 0.5 - abs(rr.y));
+    c = wall * 1.28 + vec3(0.05,0.04,0.03) * uSun;
+    // by day house roofs take a mix of terracotta, slate and cream instead of one grey
+    float rs = fract(seed * 7.13);
+    vec3 roofDay = rs < 0.4 ? vec3(0.62,0.38,0.29) : rs < 0.7 ? vec3(0.40,0.44,0.50) : vec3(0.70,0.64,0.54);
+    if (kind < 0.5) c = mix(c, roofDay * (0.85 + 0.25 * uSun), 0.5 * uDay);
+    if (solar > 0.5) {
+      float inside = step(1.6, e) * step(abs(rr.y + dd * 0.12), dd * 0.28);
+      float grid = max(step(fract(rr.x / 2.0), 0.1), step(fract(rr.y / 1.4), 0.12));
+      vec3 panel = vec3(0.05,0.075,0.13) * (1.0 - 0.45 * grid);
+      panel += vec3(0.55,0.44,0.18) * uSun * (0.22 + 0.5 * pow(max(0.0, sin(uTime * 0.6 + seed * 6.28)), 12.0)) * rev;
+      panel += vec3(0.18,0.15,0.07) * uSun * (1.0 - rev) * 0.4;
+      panel = mix(panel, panel + uLot * 0.35, uDay);
+      c = mix(c, panel, inside);
+    }
+    float edge = 1.0 - smoothstep(0.35, 1.1, e);
+    vec3 edgeCol = mix(uLot + 0.1, uLot * 0.62, uDay); // buildings keep their own colour; load shows on the network
+    c = mix(c, edgeCol, edge * (0.5 + 0.5 * rev));
+  } else {
+    bool sideX = abs(vLn.x) > 0.5;
+    float faceW = sideX ? dd : w;
+    float fx = (sideX ? vL.z * dd : vL.x * w) + faceW * 0.5;
+    float fy = vL.y * h;
+    float fh = kind > 0.5 ? 4.4 : 3.4;
+    float far = smoothstep(1700.0, 3400.0, length(vW - cameraPosition));
+    vec2 cell = vec2(floor(fx / 3.4), floor(fy / fh));
+    vec2 f = vec2(fract(fx / 3.4), fract(fy / fh));
+    float win = step(0.26, f.x) * step(f.x, 0.74) * step(0.28, f.y) * step(f.y, 0.78);
+    win *= step(0.5, cell.y) * step(fy, h - 1.0) * step(1.0, fx) * step(fx, faceW - 1.0);
+    float face = vLn.x + vLn.z * 2.0;
+    float rnd = hash3(vec3(cell, seed * 97.0 + face));
+    float litFrac = 0.03 + night * uOcc * (kind > 0.5 ? 0.4 : 0.55) + (kind > 0.5 ? 0.12 * (1.0 - night) * uSun : 0.0);
+    float lit = step(rnd, litFrac);
+    win *= 1.0 - far; lit = mix(lit, litFrac, far);
+    vec3 warm = vec3(1.0, 0.80, 0.52);
+    vec3 winCol = mix(warm, mix(warm, cap(au), 0.75), rev);
+    vec3 glass = mix(vec3(0.02,0.026,0.036), uLot * 0.7 + vec3(0.03,0.04,0.06), uDay);
+    c = mix(c, glass, win * (1.0 - lit));
+    c += far * litFrac * vec3(1.0,0.8,0.52) * 0.18 * (1.0 - uDay);
+    c += win * lit * winCol * (0.45 + 0.4 * hash3(vec3(cell.yx, seed))) * (1.0 - 0.8 * uDay);
+    float ve = 1.0 - smoothstep(0.0, 0.6, min(fx, faceW - fx));
+    c += vec3(0.035) * ve;
+  }
+  if (uOutline > 0.5) {
+    // outline style: each building is a flat fill a shade off the ground with a one-pixel ink edge on every face,
+    // so it reads as a line drawing; edges take the network colour only where the spotlight or stress reaches
+    float e;
+    if (vLn.y > 0.5) { vec2 q = vec2(vL.x * w, vL.z * dd); e = min(w * 0.5 - abs(q.x), dd * 0.5 - abs(q.y)); }
+    else if (vLn.y < -0.5) e = 1e3;
+    else { bool sx = abs(vLn.x) > 0.5; float fw2 = sx ? dd : w; float fx2 = (sx ? vL.z * dd : vL.x * w) + fw2 * 0.5, fy2 = vL.y * h; e = min(min(fx2, fw2 - fx2), min(fy2, h - fy2)); }
+    float px = e / max(fwidth(e), 1e-4);
+    float line = 1.0 - smoothstep(0.6, 1.6, px);
+    line *= 1.0 - 0.55 * smoothstep(1800.0, 4400.0, length(vW - cameraPosition));
+    vec3 fill = uLot * mix(1.12, 1.04, uDay) + vec3(0.006) * (1.0 - uDay);
+    if (vLn.y > 0.5) fill *= mix(1.06, 1.03, uDay);
+    // ink flips from light to dark with the fill, so edges keep their contrast through dusk and dawn
+    float fl = dot(fill, vec3(0.3, 0.59, 0.11));
+    vec3 ink = mix(min(fill + vec3(0.42, 0.44, 0.48), vec3(0.66, 0.69, 0.74)), fill * 0.22, smoothstep(0.22, 0.4, fl));
+    c = mix(fill, ink, line * (kind < 1.5 ? 0.5 : 1.0)); // house and building outlines stay quiet
+    if (abs(vLn.y) < 0.5 && kind < 1.5) {
+      // lit windows at night: unlit glass stays the plain fill, so only the lights show
+      bool sx = abs(vLn.x) > 0.5; float fw2 = sx ? dd : w; float fx2 = (sx ? vL.z * dd : vL.x * w) + fw2 * 0.5, fy2 = vL.y * h;
+      float fh = kind > 0.5 ? 4.4 : 3.4, far2 = smoothstep(1700.0, 3400.0, length(vW - cameraPosition));
+      vec2 cell = vec2(floor(fx2 / 3.4), floor(fy2 / fh)), f = vec2(fract(fx2 / 3.4), fract(fy2 / fh));
+      float win = step(0.26, f.x) * step(f.x, 0.74) * step(0.28, f.y) * step(f.y, 0.78);
+      win *= step(0.5, cell.y) * step(fy2, h - 1.0) * step(1.0, fx2) * step(fx2, fw2 - 1.0);
+      float night2 = 1.0 - smoothstep(0.0, 0.25, uSun);
+      float litFrac = 0.03 + night2 * uOcc * (kind > 0.5 ? 0.4 : 0.55);
+      float lit = step(hash3(vec3(cell, seed * 97.0 + vLn.x + vLn.z * 2.0)), litFrac);
+      win *= 1.0 - far2; lit = mix(lit, litFrac, far2);
+      vec3 warm = vec3(1.0, 0.80, 0.52), winCol = warm; // windows stay warm: buildings don't take the load colour
+      float on = (1.0 - uDay) * night2 * (1.0 - outage(vW.xz));
+      c += win * lit * winCol * (0.45 + 0.4 * hash3(vec3(cell.yx, seed))) * on;
+      c += far2 * litFrac * warm * 0.12 * on;
+      // by day the windows are drawn as thin outlines in the building's quiet ink
+      float wd = min(min(f.x - 0.26, 0.74 - f.x) * 3.4, min(f.y - 0.28, 0.78 - f.y) * fh);
+      float wo = win * (1.0 - smoothstep(0.0, max(fwidth(wd), 1e-4) * 1.3, wd));
+      c = mix(c, ink, wo * 0.42 * uDay);
+    }
+    if (solar > 0.5 && vLn.y > 0.5) {
+      // rooftop solar: a darker panel with its own ink edge and cell grid, warming to gold while the sun is up
+      vec2 q = vec2(vL.x * w, vL.z * dd);
+      float pe = min(w * 0.5 - 1.6 - abs(q.x), dd * 0.28 - abs(q.y + dd * 0.12));
+      float pin = step(0.0, pe);
+      vec2 gq = vec2(q.x / 2.0, (q.y + dd * 0.12) / 1.4);
+      vec2 gpx = min(fract(gq), 1.0 - fract(gq)) / max(fwidth(gq), vec2(1e-4));
+      float grid = 1.0 - smoothstep(0.4, 1.2, min(gpx.x, gpx.y));
+      float pline = 1.0 - smoothstep(0.6, 1.6, abs(pe) / max(fwidth(pe), 1e-4));
+      vec3 pfill = mix(fill * 0.55 + vec3(0.02, 0.03, 0.06), fill * 0.82 + vec3(0.0, 0.01, 0.04), uDay);
+
+      // charging: a panel in direct sun warms to gold and a bright sheen sweeps across its cells; in a
+      // building's shadow (or at night) it stays dark
+      float lit = vLit * uSun;
+      pfill = mix(pfill, pfill + vec3(0.36, 0.26, 0.04), 0.75 * lit);
+      float sh = smoothstep(0.82, 1.0, fract((gq.x + gq.y) * 0.18 - uFlow * 0.45 + seed));
+      pfill += vec3(1.0, 0.86, 0.45) * 0.4 * sh * lit;
+      c = mix(c, mix(pfill, ink, grid * 0.45), pin);
+      c = mix(c, ink, pline * step(-0.8, pe));
+    }
+  }
+  if (uDay > 0.01 && uSun > 0.02) { float shd = sunShadow(vW, normalize(vN)); c = mix(c, c * vec3(0.70, 0.74, 0.86), shd * 0.55 * uDay * min(1.0, uSun * 3.0)); }
+  gl_FragColor = vec4(fogged(c, vW), 1.0);
+}`;
+
+// ---------- scene ----------
+const hero = document.getElementById('hero');
+const glc = document.getElementById('gl'), fx = document.getElementById('fx');
+const ctx = fx.getContext('2d');
+const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+const renderer = new THREE.WebGLRenderer({ canvas: glc, antialias: true, stencil: true });
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+THREE.ColorManagement.enabled = true;
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(34, 1, 10, 12000);
+
+const net = buildWorld();
+const tex = paintGround(net);
+const ctex = (c) => { const t = new THREE.CanvasTexture(c); t.premultiplyAlpha = true; t.minFilter = THREE.LinearMipmapLinearFilter; t.anisotropy = renderer.capabilities.getMaxAnisotropy(); t.colorSpace = THREE.NoColorSpace; return t; };
+const memW = 140, memH = Math.round(140 * WH / WW);
+const mem = new Float32Array(memW * memH), memBytes = new Uint8Array(memW * memH * 4);
+const memTex = new THREE.DataTexture(memBytes, memW, memH, THREE.RGBAFormat); memTex.magFilter = THREE.LinearFilter; memTex.minFilter = THREE.LinearFilter; memTex.needsUpdate = true;
+
+const uniforms = {
+  uW: { value: WW }, uH: { value: WH }, uHour: { value: 16.5 }, uTime: { value: 0 }, uFlow: { value: 0 }, uSun: { value: 0 }, uRad: { value: 380 }, uMemOn: { value: 1 },
+  uFogNear: { value: 2000 }, uFogFar: { value: 4600 }, uDay: { value: 0 }, uOutline: { value: 1 }, uOcc: { value: 1 }, uHG: { value: null }, uHGs: { value: new THREE.Vector2(1, 1) }, uSunD: { value: new THREE.Vector3(0, 1, 0) },
+  uOut: { value: [new THREE.Vector4(), new THREE.Vector4(), new THREE.Vector4()] },
+  uCur: { value: new THREE.Vector3() }, uRov0: { value: new THREE.Vector3() }, uRov1: { value: new THREE.Vector3() }, uBg: { value: new THREE.Vector3() }, uLot: { value: new THREE.Vector3() },
+  uMem: { value: memTex },
+};
+const cA = ctex(tex.cA), cB = ctex(tex.cB), cG = ctex(tex.gc), cC = new THREE.CanvasTexture(tex.cC);
+cC.minFilter = THREE.LinearMipmapLinearFilter; cC.anisotropy = cA.anisotropy; cC.colorSpace = THREE.NoColorSpace;
+const groundMat = new THREE.ShaderMaterial({ vertexShader: GROUND_VS, fragmentShader: GROUND_FS, uniforms: { ...uniforms, uA: { value: cA }, uB: { value: cB }, uG: { value: cG }, uC: { value: cC } } });
+groundMat.uniforms = Object.assign(groundMat.uniforms, uniforms);
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(WW, WH).rotateX(-Math.PI / 2).translate(WW / 2, 0, WH / 2), groundMat);
+scene.add(ground);
+
+const box = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0);
+const B = net.buildings;
+const aInfo = new Float32Array(B.length * 4), aSize = new Float32Array(B.length * 4), aLoad = new Float32Array(B.length * 3);
+const bldMat = new THREE.ShaderMaterial({ vertexShader: BLD_VS, fragmentShader: BLD_FS, uniforms });
+const blds = new THREE.InstancedMesh(box, bldMat, B.length);
+const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), yAxis = new THREE.Vector3(0, 1, 0);
+B.forEach((b, i) => {
+  q.setFromAxisAngle(yAxis, -b.rot);
+  m4.compose(new THREE.Vector3(b.x, 0, b.y), q, new THREE.Vector3(b.w, b.h, b.d));
+  blds.setMatrixAt(i, m4);
+  aInfo.set([b.x, b.y, b.h, b.kind], i * 4); aSize.set([b.w, b.d, b.solar, b.seed], i * 4); aLoad.set([b.attr.base, b.attr.solar, b.attr.ev], i * 3);
+});
+box.setAttribute('aInfo', new THREE.InstancedBufferAttribute(aInfo, 4));
+box.setAttribute('aSize', new THREE.InstancedBufferAttribute(aSize, 4));
+box.setAttribute('aLoad', new THREE.InstancedBufferAttribute(aLoad, 3));
+const bldLit = new THREE.InstancedBufferAttribute(new Float32Array(B.length).fill(1), 1); box.setAttribute('aLit', bldLit);
+blds.frustumCulled = false;
+scene.add(blds);
+
+// ---------- poles and overhead wires ----------
+const WIRE_HV = 11, WIRE_LV = 8, SAG = 0.9;
+// height of a wire at fraction s along a street span (it sags between poles about 32 apart)
+const wireZ = (e, s) => { const n = Math.max(1, Math.round(e.path.len / 32)), f = (s * n) % 1; return (e.backbone ? WIRE_HV : WIRE_LV) - SAG * 4 * f * (1 - f); };
+// Every network edge is carried overhead: poles along the verge about every 32 units (taller with a crossarm on
+// feeder trunks), and wires between pole tops with a slight sag. Drawn as thin ink lines that match the outline
+// style; in the spotlight they take the loading colour of their wire.
+const POLE_VS = `
+attribute vec3 aLoad; attribute float aFlow; varying vec3 vW, vLoad; varying float vF;
+void main(){ vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; vLoad = aLoad; vF = aFlow; gl_Position = projectionMatrix * viewMatrix * w; }`;
+const POLE_FS = `
+precision highp float;
+varying vec3 vW, vLoad; varying float vF;
+uniform float uFlow;
+${COMMON}
+void main(){
+  float lw = load(vLoad), au = abs(lw), rev = reveal(vW.xz);
+  vec3 ink = mix(uLot + vec3(0.66, 0.68, 0.72), vec3(0.43, 0.44, 0.46), uDay); // mid grey by day, never black
+  // overloaded wires keep a little of their colour outside the spotlight, so constraints still show city-wide
+  float w = rev; // away from the cursor it's just a town
+  // energy flowing: along each conductor the colour runs in waves, forward with the load and backward when the
+  // area exports solar; busier wires flow faster. Poles and steelwork (vF < 0) stay still.
+  float flow = 1.0;
+  if (vF >= 0.0) {
+    float dir = lw >= 0.0 ? 1.0 : -1.0, v = 22.0 + 26.0 * min(1.5, au);
+    float ph = fract((dir * vF - v * uFlow) / 46.0);
+    flow = 0.45 + 0.55 * ph * ph * ph * (1.0 - outage(vW.xz));
+  }
+  vec3 c = mix(ink, cap(au) * 1.15, w * flow); // the same neon colours by day as at night
+  float fade = 1.0 - 0.5 * smoothstep(2200.0, 4600.0, length(vW - cameraPosition));
+  gl_FragColor = vec4(fogged(mix(uLot, c, fade), vW), 1.0);
+}`;
+(() => {
+  const pos = [], ld = [], fl = [];
+  const seg = (a, b, L, f0 = -1, f1 = -1) => { pos.push(...a, ...b); ld.push(...L, ...L); fl.push(f0, f1); };
+  // one street span: poles every ~32 units; HV on a crossarm at the top (two conductors), LV underbuilt below
+  const span = (path, L, hv, lv) => {
+    const n = Math.max(1, Math.round(path.len / 32)), tops = [];
+    for (let i = 0; i <= n; i++) {
+      const [x, y, dx, dy] = at(path, i / n); tops.push([x, y, dx, dy]);
+      seg([x, 0, y], [x, (hv ? WIRE_HV : WIRE_LV) + 0.6, y], L);
+      if (hv) seg([x - dy * 1.4, WIRE_HV, y + dx * 1.4], [x + dy * 1.4, WIRE_HV, y - dx * 1.4], L);
+    }
+    const lines = []; if (hv) lines.push([-1.2, WIRE_HV], [1.2, WIRE_HV]); if (lv) lines.push([0, WIRE_LV]);
+    for (let i = 0; i < n; i++) lines.forEach(([o, H]) => {
+      const [x0, y0, dx0, dy0] = tops[i], [x1, y1, dx1, dy1] = tops[i + 1];
+      const a = [x0 - dy0 * o, y0 + dx0 * o], b = [x1 - dy1 * o, y1 + dx1 * o];
+      let prev = [a[0], H, a[1]];
+      for (let k = 1; k <= 4; k++) { const t = k / 4, sag = SAG * 4 * t * (1 - t); const cur = [a[0] + (b[0] - a[0]) * t, H - sag, a[1] + (b[1] - a[1]) * t]; seg(prev, cur, L, (i + (k - 1) / 4) / n * path.len, (i + k / 4) / n * path.len); prev = cur; }
+    });
+  };
+  net.edges.forEach((e) => span(e.path, [e.attr.base, e.attr.solar, e.attr.ev], e.backbone, true));
+  net.ties.forEach((t) => span(t.path, [0.0, 0.0, 0.0], true, false));
+  net.spurs.forEach((sp) => { const A = sp.ei >= 0 ? net.edges[sp.ei].attr : null; span(sp.path, A ? [A.base, A.solar, A.ev] : [0, 0, 0], false, true); });
+  net.exits.forEach((x) => span(x.path, [x.attr.base, x.attr.solar, x.attr.ev], true, false));
+  // service lines: from the LV wire down to each premises
+  net.drops.forEach((d) => { const A = net.edges[d.edge].attr; seg([d.x0, WIRE_LV, d.y0], [d.x1, d.h1, d.y1], [A.base, A.solar, A.ev], 0, Math.hypot(d.x1 - d.x0, d.y1 - d.y0, d.h1 - WIRE_LV)); });
+  // zone substation steelwork: 66 kV gantry and three-phase busbars, disconnectors, bushings, radiator fins,
+  // the line drop from the last tower, a perimeter fence and two lightning masts
+  net.subYards.forEach((Y_, si) => {
+    const A = net.subAttr[si], L = [A.base, A.solar, A.ev], K = [0, 0, 0], c = Math.cos(Y_.rot), sn = Math.sin(Y_.rot), su = Y_.w / 90, sv = Y_.d / 68;
+    const P = (u, v, z) => [Y_.x + c * u * su - sn * v * sv, z, Y_.y + sn * u * su + c * v * sv];
+    const hw = 45, hd = 34;
+    // fence: posts every ~8 units, top and middle rails
+    const ring = [[-hw, -hd], [hw, -hd], [hw, hd], [-hw, hd], [-hw, -hd]];
+    for (let r = 0; r < 4; r++) { const [u0, v0] = ring[r], [u1, v1] = ring[r + 1], n = Math.max(2, Math.round(Math.hypot((u1 - u0) * su, (v1 - v0) * sv) / 8));
+      for (let i = 0; i <= n; i++) { const u = u0 + (u1 - u0) * i / n, v = v0 + (v1 - v0) * i / n; seg(P(u, v, 0), P(u, v, 2.6), K); }
+      seg(P(u0, v0, 2.6), P(u1, v1, 2.6), K); seg(P(u0, v0, 1.3), P(u1, v1, 1.3), K); }
+    // gantry: four posts and a beam; busbars below it
+    const gv = -24, gz = 15;
+    [-38, -13, 13, 38].forEach((u) => { seg(P(u, gv - 1.5, 0), P(u, gv, gz), L); seg(P(u, gv + 1.5, 0), P(u, gv, gz), L); });
+    seg(P(-38, gv, gz), P(38, gv, gz), L); seg(P(-38, gv, gz - 1.6), P(38, gv, gz - 1.6), L);
+    [-2.4, 0, 2.4].forEach((o) => seg(P(-38, gv + o, 11), P(38, gv + o, 11), L));
+    // each transformer bay: disconnector posts, a breaker and droppers down to the bushings
+    [-15, 15].forEach((u) => {
+      [-2.4, 0, 2.4].forEach((o) => {
+        seg(P(u + o * 1.6, -14, 0), P(u + o * 1.6, -14, 7), L); seg(P(u + o * 1.6, -14, 7), P(u + o * 1.6 + 1.4, -14.6, 8.2), L);
+        seg(P(u + o, gv + o, 11), P(u + o * 1.6, -14, 7), L);
+        seg(P(u + o * 1.6, -14, 7), P(u + o * 1.2, 0, 10.5), L);
+        seg(P(u + o * 1.2, 0.8, 7), P(u + o * 1.2, 0, 10.5), L); // HV bushing
+        seg(P(u + o * 0.9, 7.6, 7), P(u + o * 0.9, 7.6, 9), L); // LV bushing
+      });
+      for (let f = -4; f <= 4; f += 1.6) seg(P(u + f, 10.5, 0.8), P(u + f, 10.5, 5.6), L); // radiator fins
+      seg(P(u - 4.2, 10.5, 5.6), P(u + 4.2, 10.5, 5.6), L);
+    });
+    // lightning masts
+    [[-42, -31], [42, 31]].forEach(([u, v]) => seg(P(u, v, 0), P(u, v, 22), K));
+    // the 66 kV line comes down from the nearest tower onto the gantry
+    let best = null, bd = 1e9; net.subLinks.forEach(([path]) => [0, 1].forEach((e) => { const [x, y] = at(path, e); const d = Math.hypot(x - Y_.x, y - Y_.y); if (d < bd) { bd = d; best = [x, y]; } }));
+    if (best) [-2.4, 0, 2.4].forEach((o, i) => { const g = P(38, gv + o, gz - 1.6); seg([best[0] + (i - 1) * 4, 26, best[1]], g, L); });
+  });
+  if (net.farm) { const F = net.farm, c = Math.cos(F.rot), sn = Math.sin(F.rot), P = (u, v, z) => [F.x + c * u - sn * v, z, F.y + sn * u + c * v], hw = F.w / 2, hd = F.d / 2, K = [0, 0, 0];
+    const ring = [[-hw, -hd], [hw, -hd], [hw, hd], [-hw, hd], [-hw, -hd]];
+    for (let r = 0; r < 4; r++) { const [u0, v0] = ring[r], [u1, v1] = ring[r + 1], n = Math.max(2, Math.round(Math.hypot(u1 - u0, v1 - v0) / 8));
+      for (let i = 0; i <= n; i++) { const u = u0 + (u1 - u0) * i / n, v = v0 + (v1 - v0) * i / n; seg(P(u, v, 0), P(u, v, 2.4), K); }
+      seg(P(u0, v0, 2.4), P(u1, v1, 2.4), K); } }
+  // subtransmission towers along the streets
+  net.subLinks.forEach(([path, , A]) => {
+    const L = [A.base, A.solar, A.ev], n = Math.max(1, Math.round(path.len / 110)), H = 26, arm = 4.5, tw = [];
+    for (let i = 0; i <= n; i++) {
+      const [x, y, dx, dy] = at(path, i / n); tw.push([x, y, dx, dy]);
+      seg([x - dy * 1.6, 0, y + dx * 1.6], [x, H + 2, y], L); seg([x + dy * 1.6, 0, y - dx * 1.6], [x, H + 2, y], L);
+      seg([x - dy * arm, H, y + dx * arm], [x + dy * arm, H, y - dx * arm], L);
+    }
+    [-arm * 0.9, 0, arm * 0.9].forEach((o) => { for (let i = 0; i < n; i++) {
+      const [x0, y0, dx0, dy0] = tw[i], [x1, y1, dx1, dy1] = tw[i + 1], h = o ? H : H + 2;
+      const ax = x0 - dy0 * o, ay = y0 + dx0 * o, bx2 = x1 - dy1 * o, by2 = y1 + dx1 * o;
+      let prev = [ax, h, ay];
+      for (let k = 1; k <= 6; k++) { const t = k / 6, sag = 3.2 * 4 * t * (1 - t); const cur = [ax + (bx2 - ax) * t, h - sag, ay + (by2 - ay) * t]; seg(prev, cur, L); prev = cur; }
+    } });
+  });
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('aLoad', new THREE.Float32BufferAttribute(ld, 3)); g.setAttribute('aFlow', new THREE.Float32BufferAttribute(fl, 1));
+  const lines = new THREE.LineSegments(g, new THREE.ShaderMaterial({ vertexShader: POLE_VS, fragmentShader: POLE_FS, uniforms }));
+  lines.frustumCulled = false; scene.add(lines);
+})();
+
+// ---------- pitched roofs ----------
+// About half of the plain houses get a gable roof: a prism on top of the walls, ridge along the longer side.
+// Each triangle carries edge coordinates so the outline style can ink the eaves, rakes and ridge but not the
+// diagonals that split each sloped face in two.
+const ROOF_VS = `
+attribute vec3 aEdge; attribute vec4 aRoof; attribute float aLit;
+varying vec3 vW, vE, vP; varying vec4 vR; varying float vSeed, vLit;
+void main(){ vec4 w = modelMatrix * instanceMatrix * vec4(position, 1.0); vW = w.xyz; vE = aEdge; vSeed = aRoof.x; vLit = aLit; vR = aRoof; vP = position; gl_Position = projectionMatrix * viewMatrix * w; }`;
+const ROOF_FS = `
+precision highp float;
+// sun shadows on walls and roofs: march from the surface toward the sun over the building height map
+uniform sampler2D uHG; uniform vec2 uHGs; uniform vec3 uSunD;
+float sunShadow(vec3 p, vec3 n){
+  vec3 L = normalize(uSunD); if (dot(n, L) <= 0.0) return 0.0;
+  vec3 q = p + n * 3.0; float hl = max(length(L.xz), 1e-3); vec2 u = L.xz / hl; float slope = L.y / hl;
+  for (int i = 1; i < 30; i++) {
+    float d = float(i) * 4.5, z = q.y + slope * d; if (z > 175.0) break;
+    vec2 g = (q.xz + u * d) / 8.0; if (g.x < 0.0 || g.y < 0.0 || g.x >= uHGs.x || g.y >= uHGs.y) break;
+    if (texture2D(uHG, (floor(g) + 0.5) / uHGs).r > z + 0.8) return 1.0;
+  }
+  return 0.0;
+}
+
+varying vec3 vW, vE, vP; varying vec4 vR; varying float vSeed, vLit;
+uniform float uFlow;
+${COMMON}
+void main(){
+  vec3 n = normalize(cross(dFdx(vW), dFdy(vW))); if (n.y < 0.0) n = -n;
+  float sa = 3.14159 * (uHour - 6.0) / 12.0;
+  vec3 sunDir = normalize(vec3(cos(sa), 0.25 + 0.9 * uSun, -0.35));
+  float lam = max(dot(n, sunDir), 0.0) * uSun;
+  vec3 c;
+  if (uOutline > 0.5) {
+    vec3 fill = (uLot * mix(1.12, 1.04, uDay) + vec3(0.006) * (1.0 - uDay)) * (0.96 + 0.08 * lam);
+    float fl = dot(fill, vec3(0.3, 0.59, 0.11));
+    vec3 ink = mix(min(fill + vec3(0.42, 0.44, 0.48), vec3(0.66, 0.69, 0.74)), fill * 0.22, smoothstep(0.22, 0.4, fl));
+    vec3 d = vE / max(fwidth(vE), vec3(1e-4));
+    float line = 1.0 - smoothstep(0.6, 1.6, min(min(d.x, d.y), d.z));
+    line *= 1.0 - 0.55 * smoothstep(1800.0, 4400.0, length(vW - cameraPosition));
+    c = mix(fill, ink, line * 0.5); // house outlines stay quiet; panels and the network keep full contrast
+  } else {
+    float rs = fract(vSeed * 7.13);
+    vec3 roofDay = rs < 0.4 ? vec3(0.62,0.38,0.29) : rs < 0.7 ? vec3(0.40,0.44,0.50) : vec3(0.70,0.64,0.54);
+    c = mix(uLot * 1.25, roofDay, 0.6 * uDay) * (0.8 + 0.35 * lam);
+  }
+  if (vR.y > 0.5) {
+    // solar on the front slope: an inked panel with a cell grid, warming to gold while the sun is up
+    float rw = vR.z, rd = vR.w;
+    float pe = min((0.5 - abs(vP.x)) * rw - 1.6, (0.17 - abs(vP.z + 0.25)) * rd);
+    vec2 gq = vec2(vP.x * rw / 2.0, (vP.z + 0.25) * rd * 1.15 / 1.4);
+    vec2 gpx = min(fract(gq), 1.0 - fract(gq)) / max(fwidth(gq), vec2(1e-4));
+    float grid = 1.0 - smoothstep(0.4, 1.2, min(gpx.x, gpx.y));
+    float pline = 1.0 - smoothstep(0.6, 1.6, abs(pe) / max(fwidth(pe), 1e-4));
+    vec3 base = c, ink = mix(vec3(0.66, 0.69, 0.74), base * 0.22, smoothstep(0.22, 0.4, dot(base, vec3(0.3, 0.59, 0.11))));
+    vec3 pfill = mix(base * 0.55 + vec3(0.02, 0.03, 0.06), base * 0.82 + vec3(0.0, 0.01, 0.04), uDay);
+
+    // charging: a panel in direct sun warms to gold and a bright sheen sweeps across its cells; in a
+    // building's shadow (or at night) it stays dark
+    float lit = vLit * uSun;
+    pfill = mix(pfill, pfill + vec3(0.36, 0.26, 0.04), 0.75 * lit);
+    float sh = smoothstep(0.82, 1.0, fract((gq.x + gq.y) * 0.18 - uFlow * 0.45 + vSeed));
+    pfill += vec3(1.0, 0.86, 0.45) * 0.4 * sh * lit;
+    float pin = step(0.0, pe);
+    c = mix(c, mix(pfill, ink, grid * 0.45), pin);
+    c = mix(c, ink, pline * step(-0.8, pe) * uOutline);
+  }
+  if (uDay > 0.01 && uSun > 0.02) { float shd = sunShadow(vW, n); c = mix(c, c * vec3(0.70, 0.74, 0.86), shd * 0.55 * uDay * min(1.0, uSun * 3.0)); }
+  gl_FragColor = vec4(fogged(c, vW), 1.0);
+}`;
+const roofGeo = (() => {
+  const A = [-0.5, 0, -0.5], B = [0.5, 0, -0.5], C = [0.5, 0, 0.5], D = [-0.5, 0, 0.5], R1 = [-0.5, 1, 0], R2 = [0.5, 1, 0];
+  const pos = [], edge = [];
+  // a quad split on its diagonal: the coordinate that would draw the diagonal stays at 1
+  const quad = (p, q, r, t) => { pos.push(...p, ...q, ...r, ...p, ...r, ...t); edge.push(1, 1, 0, 0, 1, 0, 0, 1, 1, 1, 1, 0, 0, 1, 1, 0, 1, 0); };
+  const tri = (p, q, r) => { pos.push(...p, ...q, ...r); edge.push(1, 0, 0, 0, 1, 0, 0, 0, 1); };
+  quad(A, B, R2, R1); quad(C, D, R1, R2); tri(A, R1, D); tri(B, C, R2);
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('aEdge', new THREE.Float32BufferAttribute(edge, 3)); return g;
+})();
+const pitched = B.filter((b) => b.kind === 0 && b.seed < 0.5);
+const roofMat = new THREE.ShaderMaterial({ vertexShader: ROOF_VS, fragmentShader: ROOF_FS, uniforms, side: THREE.DoubleSide });
+const roofs = new THREE.InstancedMesh(roofGeo, roofMat, pitched.length);
+const aRoof = new Float32Array(pitched.length * 4);
+pitched.forEach((b, i) => {
+  const long = b.w >= b.d, rw = long ? b.w : b.d, rd = long ? b.d : b.w;
+  q.setFromAxisAngle(yAxis, -b.rot + (long ? 0 : Math.PI / 2));
+  m4.compose(new THREE.Vector3(b.x, b.h, b.y), q, new THREE.Vector3(rw, rd * 0.42, rd));
+  roofs.setMatrixAt(i, m4); aRoof.set([b.seed, b.solar, rw, rd], i * 4);
+});
+roofGeo.setAttribute('aRoof', new THREE.InstancedBufferAttribute(aRoof, 4));
+const roofLit = new THREE.InstancedBufferAttribute(new Float32Array(pitched.length).fill(1), 1); roofGeo.setAttribute('aLit', roofLit);
+roofs.frustumCulled = false;
+scene.add(roofs);
+
+// ---------- sun shadows ----------
+// Each building and roof is drawn a second time, squashed onto the ground along the sun's direction: that is
+// exactly the shadow it casts. A stencil keeps overlapping faces and neighbours from darkening twice. Shadows
+// show by day only and sweep from west to east as the sun crosses the sky.
+const sunDir = new THREE.Vector3(), shadowU = { uSunDir: { value: sunDir }, uShadowA: { value: 0 } }; window.__shadow = shadowU;
+const SHADOW_VS = `
+uniform vec3 uSunDir;
+varying vec3 vW;
+void main(){
+  vec4 w = modelMatrix * instanceMatrix * vec4(position, 1.0);
+  vec2 g = w.xz - uSunDir.xz / max(uSunDir.y, 0.07) * w.y; // up to about 14 times the height at sunset
+  vW = vec3(g.x, 0.0, g.y);
+  gl_Position = projectionMatrix * viewMatrix * vec4(g.x, 0.08, g.y, 1.0);
+}`;
+const SHADOW_FS = `
+precision highp float;
+uniform float uShadowA, uFogNear, uFogFar;
+varying vec3 vW;
+void main(){
+  float f = 1.0 - smoothstep(uFogNear, uFogFar, length(vW - cameraPosition));
+  gl_FragColor = vec4(0.16, 0.19, 0.27, uShadowA * f);
+}`;
+const shadowMat = new THREE.ShaderMaterial({ vertexShader: SHADOW_VS, fragmentShader: SHADOW_FS, uniforms: { ...shadowU, uFogNear: uniforms.uFogNear, uFogFar: uniforms.uFogFar },
+  transparent: true, depthWrite: false, side: THREE.DoubleSide,
+  stencilWrite: true, stencilRef: 1, stencilFunc: THREE.NotEqualStencilFunc, stencilZPass: THREE.ReplaceStencilOp });
+// home battery cabinets: real boxes in the scene, so the house hides them from behind and they sit on the ground
+// with their own sun shadow. The outward face shows the charge level: green while charging, amber while discharging.
+const BAT_VS = `
+varying vec3 vW, vP, vN;
+void main(){ vec4 w = modelMatrix * instanceMatrix * vec4(position, 1.0); vW = w.xyz; vP = position; vN = normalize(mat3(modelMatrix * instanceMatrix) * normal); gl_Position = projectionMatrix * viewMatrix * w; }`;
+const BAT_FS = `
+precision highp float;
+varying vec3 vW, vP, vN;
+uniform float uBatLevel; uniform vec3 uBatCol;
+${COMMON}
+void main(){
+  float sa = 3.14159 * (uHour - 6.0) / 12.0; vec3 L = normalize(vec3(cos(sa), 0.25 + 0.9 * uSun, -0.35));
+  float lam = max(dot(normalize(vN), L), 0.0) * uSun;
+  vec3 fill = mix(vec3(0.07, 0.075, 0.09), vec3(0.93, 0.935, 0.94), uDay) * (0.86 + 0.2 * lam);
+  vec3 ink = mix(vec3(0.78, 0.8, 0.84), vec3(0.16, 0.17, 0.19), uDay);
+  // box edges: distance to the nearest edge of the face, in pixels
+  vec3 q = abs(vP - vec3(0.0, 0.5, 0.0)) * 2.0; vec3 e = (1.0 - q) / max(fwidth(q), vec3(1e-4));
+  float ex = abs(vN.y) > 0.5 ? min(e.x, e.z) : abs(dot(vN, vec3(1.0, 0.0, 0.0))) > 0.5 ? min(e.y, e.z) : min(e.x, e.y);
+  float line = 1.0 - smoothstep(0.6, 1.6, ex);
+  vec3 c = mix(fill, ink, line);
+  // charge strip on the outward (+x) face
+  if (vP.x > 0.49 && abs(vP.z) < 0.28 && vP.y > 0.12 && vP.y < 0.12 + 0.72 * uBatLevel) c = mix(c, uBatCol, 0.9);
+  gl_FragColor = vec4(fogged(c, vW), 1.0);
+}`;
+uniforms.uBatLevel = { value: 0.5 }; uniforms.uBatCol = { value: new THREE.Vector3(0.37, 0.91, 0.63) };
+const homeBats = net.ders.filter((d) => d.kind === 'battery');
+const batGeo = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0), batMat = new THREE.ShaderMaterial({ vertexShader: BAT_VS, fragmentShader: BAT_FS, uniforms });
+const bats = new THREE.InstancedMesh(batGeo, batMat, homeBats.length);
+homeBats.forEach((d, i) => { q.setFromAxisAngle(yAxis, -Math.atan2(d.dy, d.dx)); m4.compose(new THREE.Vector3(d.x, 0, d.y), q, new THREE.Vector3(1.4, 4.6, 3.4)); bats.setMatrixAt(i, m4); });
+bats.frustumCulled = false; scene.add(bats);
+[[box, blds, B.length], [roofGeo, roofs, pitched.length], [batGeo, bats, homeBats.length]].forEach(([geo, src, n]) => {
+  const m = new THREE.InstancedMesh(geo, shadowMat, n); m.instanceMatrix = src.instanceMatrix; m.frustumCulled = false; m.renderOrder = 1; scene.add(m);
+});
+
+// ---------- state ----------
+const params = new URLSearchParams(location.search);
+const view = { az: 0, el: 0, vaz: 0, vel: 0, drag: null, zoom: 1, dist: 3000, azNow: 0, elNow: 0.9 };
+const S = { W: 0, H: 0, dpr: 1, hour: 16.5, playing: !reduce, dayLen: 36, day: 0, speed: 1, speedTarget: 1, roving: true, memoryOn: true, radius: 380, carsOn: true, drift: !reduce, t: 0, rovK: 1, cur: { x: WW * 0.6, y: WH * 0.4, tx: WW * 0.6, ty: WH * 0.4, inside: false, k: 0, sx: 0.5, sy: 0.5 }, particles: [], cars: [] };
+const rovers = [{ x: 0, y: 0, s: 0 }, { x: 0, y: 0, s: 0 }];
+const target = new THREE.Vector3(WW * 0.58, 0, WH * 0.44);
+
+// adaptive resolution: the shaders are fill-bound, so on a slow GPU the drawing resolution steps down (to no less
+// than 1×) until it holds about 50 fps, and steps back up once there is clear headroom. A step that failed is not
+// retried. The hero also stops drawing while it is off screen.
+const Q = { cap: 2, floor: 0, frames: 0, t0: 0, good: 0, visible: true };
+function tuneResolution(now) {
+  if (!Q.t0) { Q.t0 = now; Q.frames = 0; return; }
+  Q.frames++; const el = now - Q.t0; if (el < 1500) return;
+  const fps = Q.frames * 1000 / el; Q.t0 = now; Q.frames = 0;
+  const dev = Math.min(window.devicePixelRatio || 1, 2);
+  if (fps < 48 && Q.cap > 1 && S.dpr > 1) { Q.floor = Math.max(Q.floor, Q.cap); Q.cap = Math.max(1, Math.min(Q.cap, dev) - 0.25); Q.good = 0; resize(); }
+  else if (fps > 58 && Q.cap < dev && Q.cap + 0.25 < (Q.floor || 9)) { if (++Q.good >= 4) { Q.cap += 0.25; Q.good = 0; resize(); } }
+}
+new IntersectionObserver((es) => { const v = es[0].isIntersecting; if (v && !Q.visible) { Q.t0 = 0; last = performance.now(); requestAnimationFrame(frame); } Q.visible = v; }).observe(hero);
+function resize() {
+  const r = hero.getBoundingClientRect();
+  S.W = r.width; S.H = r.height; S.dpr = Math.min(window.devicePixelRatio || 1, window.__dprCap || Q.cap);
+  renderer.setPixelRatio(S.dpr); renderer.setSize(S.W, S.H, false);
+  fx.width = Math.round(S.W * S.dpr); fx.height = Math.round(S.H * S.dpr); ctx.setTransform(S.dpr, 0, 0, S.dpr, 0, 0);
+  camera.aspect = S.W / S.H; camera.updateProjectionMatrix();
+}
+// Left alone for a few seconds, the camera takes over with its own slow turn, tilt, zoom and pan. Any pointer
+// movement, drag or wheel hands control straight back. Whatever the angle, fitCamera pulls the camera in until
+// all four screen corners land on the city, so the edge of the world never shows.
+const auto = { w: 0, last: -1e9, az: 0 };
+const pan = { x: 0, z: 0, vx: 0, vz: 0 };
+window.__look = (x, z, zoom = 0.35) => { pan.x = x - WW * 0.58; pan.z = z - WH * 0.44; view.zoom = view.zoomT = zoom; auto.last = performance.now() + 6e4; }; // review aid
+const noteInput = () => { auto.last = performance.now(); };
+const corners = [[-1, -1], [1, -1], [-1, 1], [1, 1]], fitRay = new THREE.Raycaster(), fitHit = new THREE.Vector3(), fitNdc = new THREE.Vector2(), fitPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+function cornersInside(m) {
+  camera.updateMatrixWorld();
+  for (const [x, y] of corners) {
+    fitNdc.set(x, y); fitRay.setFromCamera(fitNdc, camera);
+    if (!fitRay.ray.intersectPlane(fitPlane, fitHit)) return false;
+    if (fitHit.x < m || fitHit.x > WW - m || fitHit.z < m || fitHit.z > WH - m) return false;
+  }
+  return true;
+}
+function placeCamera(t, dt = 0.016) {
+  const c = S.cur;
+  const idle = !view.drag && performance.now() - auto.last > 8000;
+  auto.w += ((idle ? 1 : 0) - auto.w) * (1 - Math.pow(idle ? 0.75 : 0.02, dt));
+  auto.az += 0.008 * dt * auto.w; // slow continuous turn, kept when control returns so nothing snaps
+  if (!view.drag) { view.az += view.vaz; view.el += view.vel; view.vaz *= 0.92; view.vel *= 0.92; }
+  view.el = Math.max(-0.06, Math.min(0.4, view.el));
+  const A = auto.w;
+  const az = -0.42 + view.az + auto.az + (S.drift ? 0.07 * Math.sin(t * 0.035) : 0) + (c.sx - 0.5) * 0.04 * (1 - A);
+  let el = 0.64 + view.el + A * 0.06 * Math.sin(t * 0.02 + 0.6) + (S.drift ? 0.03 * Math.sin(t * 0.05 + 1) : 0) - (c.sy - 0.5) * 0.03 * (1 - A);
+  const zoom = 1 - A * 0.12 * (0.5 + 0.5 * Math.sin(t * 0.018));
+  // edge panning: rest the pointer near a screen edge to travel that way; deeper into the edge band means faster
+  const band = (v) => (v < 0.12 ? -(0.12 - v) / 0.12 : v > 0.88 ? (v - 0.88) / 0.12 : 0);
+  const kx = (keys.has('d') || keys.has('arrowright') ? 1 : 0) - (keys.has('a') || keys.has('arrowleft') ? 1 : 0);
+  const ky = (keys.has('s') || keys.has('arrowdown') ? 1 : 0) - (keys.has('w') || keys.has('arrowup') ? 1 : 0);
+  if (keys.has('q')) view.az -= 0.5 * dt; if (keys.has('e')) view.az += 0.5 * dt;
+  if (keys.has('r')) view.el += 0.25 * dt; if (keys.has('f')) view.el -= 0.25 * dt;
+  const ex = kx || (c.inside && !view.drag ? band(c.sx) : 0), ey = ky || (c.inside && !view.drag ? band(c.sy) : 0);
+  if (ex || ey) auto.last = performance.now();
+  const vmax = 240 * (0.35 + 0.65 * Math.min(1, view.zoom));
+  const wx = (Math.cos(az) * ex + Math.sin(az) * ey) * vmax, wz = (-Math.sin(az) * ex + Math.cos(az) * ey) * vmax;
+  const kv = 1 - Math.pow(0.25, dt); pan.vx += (wx - pan.vx) * kv; pan.vz += (wz - pan.vz) * kv;
+  pan.x = Math.max(-WW * 0.48, Math.min(WW * 0.32, pan.x + pan.vx * dt)); pan.z = Math.max(-WH * 0.36, Math.min(WH * 0.46, pan.z + pan.vz * dt));
+  const tx = WW * 0.58 + pan.x + A * 110 * Math.sin(t * 0.009), tz = WH * 0.44 + pan.z + A * 70 * Math.sin(t * 0.011 + 2);
+  target.set(tx, 0, tz);
+  let dist = 4200 * zoom;
+  const put = () => { camera.position.set(target.x + Math.sin(az) * Math.cos(el) * dist, Math.sin(el) * dist, target.z + Math.cos(az) * Math.cos(el) * dist); camera.lookAt(target); };
+  // as far out as the city allows: solve for the largest distance at which every screen corner still lands on
+  // the city (bisection gives a smooth answer as the view turns), tilting toward top-down only if even 1300 fails
+  const far = dist; dist = 700; put();
+  if (!cornersInside(240)) { let lo = el, hi = Math.min(1.1, el + 0.3); for (let k = 0; k < 14; k++) { el = (lo + hi) / 2; put(); if (cornersInside(240)) hi = el; else lo = el; } el = hi; }
+  { let lo = 700, hi = far; dist = far; put(); if (!cornersInside(240)) { for (let k = 0; k < 16; k++) { dist = (lo + hi) / 2; put(); if (cornersInside(240)) lo = dist; else hi = dist; } dist = lo; } }
+  // ease toward the solved view, but never further out than it, so no edge shows while it settles
+  auto.d = auto.d ? Math.min(dist, auto.d + (dist - auto.d) * (1 - Math.pow(0.15, dt))) : dist;
+  auto.e = auto.e ? auto.e + (el - auto.e) * (1 - Math.pow(0.15, dt)) : el;
+  view.zoom += ((view.zoomT || view.zoom) - view.zoom) * (1 - Math.pow(0.05, dt));
+  // past 1 the view pulls back beyond the fitted framing: the city's edge fades into the background
+  dist = Math.max(1400, Math.min(3200, auto.d * view.zoom)); el = Math.max(el, auto.e); put(); // never closer than 1400: the view works best zoomed out
+  uniforms.uFogNear.value = Math.max(2000, dist * 1.1); uniforms.uFogFar.value = Math.max(4600, dist * 2.6);
+  view.dist = dist; view.azNow = az; view.elNow = el;
+  if (window.__zoomIn) { dist *= window.__zoomIn; put(); } // review aid: set window.__zoomIn = 0.3 in the console to inspect up close
+}
+
+// ---------- reveal ----------
+const spotVal = (sx, sy, s, x, y) => s * (1 - smooth(0.3, 1, Math.hypot(x - sx, y - sy) / S.radius));
+function memAt(x, y) {
+  const fx_ = Math.min(memW - 1.001, Math.max(0, x / WW * memW - 0.5)), fy_ = Math.min(memH - 1.001, Math.max(0, y / WH * memH - 0.5));
+  const i = fx_ | 0, j = fy_ | 0, u = fx_ - i, v = fy_ - j;
+  return (mem[j * memW + i] * (1 - u) + mem[j * memW + i + 1] * u) * (1 - v) + (mem[(j + 1) * memW + i] * (1 - u) + mem[(j + 1) * memW + i + 1] * u) * v;
+}
+function revealAt(x, y) { let r = spotVal(S.cur.x, S.cur.y, S.cur.k, x, y); rovers.forEach((o) => { r = Math.max(r, spotVal(o.x, o.y, o.s, x, y)); }); if (S.memoryOn) r = Math.max(r, memAt(x, y) * 0.6); return r; }
+function updateReveal(dt, t) {
+  // Before anyone hovers (and a few seconds after the pointer leaves), the spotlight wanders the view on its own to
+  // show what it does; the moment the pointer is over the map, the same spotlight glides over and follows it.
+  const c = S.cur; if (c.inside) c.lastIn = t;
+  const demo = !c.inside && S.roving && !reduce && t - (c.lastIn ?? -99) > 3;
+  if (demo) { c.tx = target.x + 430 * Math.sin(t * 0.083) + 140 * Math.sin(t * 0.21 + 0.7); c.ty = target.z + 230 * Math.sin(t * 0.121 + 1.3) + 90 * Math.cos(t * 0.19); }
+  const ease = reduce ? 1 : 1 - Math.pow(c.inside ? 0.002 : 0.25, dt);
+  c.x += (c.tx - c.x) * ease; c.y += (c.ty - c.y) * ease;
+  c.k += ((c.inside || demo ? 1 : 0) - c.k) * (1 - Math.pow(0.03, dt));
+  const rovTarget = 0; // the single wandering spotlight above replaces the old second and third roaming lights
+  S.rovK += (rovTarget - S.rovK) * (1 - Math.pow(0.05, dt));
+  rovers[0].x = target.x + 520 * Math.sin(t * 0.071); rovers[0].y = target.z - 60 + 300 * Math.sin(t * 0.113 + 1.1);
+  rovers[1].x = target.x - 200 + 640 * Math.sin(t * 0.047 + 2.4); rovers[1].y = target.z + 120 + 260 * Math.cos(t * 0.067 + 0.4);
+  rovers[0].s = S.rovK; rovers[1].s = S.rovK * 0.8;
+  const decay = Math.pow(0.86, dt);
+  for (let j = 0; j < memH; j++) for (let i = 0; i < memW; i++) {
+    const x = (i + 0.5) / memW * WW, y = (j + 0.5) / memH * WH, k = j * memW + i;
+    let s = spotVal(c.x, c.y, c.k, x, y); rovers.forEach((o) => { s = Math.max(s, spotVal(o.x, o.y, o.s, x, y)); });
+    mem[k] = Math.max(mem[k] * decay, s);
+    const b = Math.round(mem[k] * 255); memBytes[k * 4] = b; memBytes[k * 4 + 3] = 255;
+  }
+  memTex.needsUpdate = true;
+}
+
+// ---------- particles ----------
+function updateParticles(dt, c) {
+  // electricity runs on the same clock as the lighting and the cars; spawning scales with speed too, so the
+  // number of particles stays about the same at any speed and the 1,400 cap holds
+  const sp = Math.min(S.speed, 10);
+  net.txs.forEach((t) => { t.u = loadOf(t.attr, c); });
+  net.edges.forEach((e) => {
+    e.u = e.out ? 0 : loadOf(e.attr, c);
+    return; // the wires carry the load colour; no particles
+    e.acc += Math.min(1.6, Math.abs(e.u)) * (e.backbone ? 0.6 : 0.35) * dt * sp;
+    if (e.acc >= 1 && S.particles.length < 1400) { e.acc -= 1; const dir = e.u >= 0 ? 1 : -1; S.particles.push({ e, s: dir > 0 ? 0 : 1, dir, age: 0 }); }
+  });
+  net.exits.forEach((x) => {
+    x.u = loadOf(x.attr, c); return;
+    x.acc += Math.min(1.6, x.u) * 0.8 * dt * sp;
+    if (x.acc >= 1 && S.particles.length < 1400) { x.acc -= 1; S.particles.push({ e: x, s: 0, dir: 1, age: 0 }); }
+  });
+  for (let i = S.particles.length - 1; i >= 0; i--) {
+    const p = S.particles[i]; p.age += dt * sp;
+    p.s += p.dir * 75 * (0.6 + 0.4 * Math.min(1.5, Math.abs(p.e.u))) * dt * sp / p.e.path.len;
+    let dead = p.age > 12;
+    if (p.s > 1 && p.e.exit) { const kids = net.children[p.e.h].map((k) => net.edges[net.edgeOf[k]]).filter((ne) => ne && ne.u >= 0 && !ne.out); if (!kids.length) dead = true; else { p.e = kids[Math.floor(Math.random() * kids.length)]; p.s = 0; } }
+    else if (p.s > 1) { const kids = net.children[p.e.b]; if (!kids.length) dead = true; else { const ne = net.edges[net.edgeOf[kids[Math.floor(Math.random() * kids.length)]]]; if (ne.u < 0 || ne.out) dead = true; else { p.e = ne; p.s = 0; } } }
+    else if (p.s < 0) { const ei = net.edgeOf[p.e.a]; if (ei < 0) dead = true; else { const ne = net.edges[ei]; if (ne.u >= 0) dead = true; else { p.e = ne; p.s = 1; } } }
+    if (dead) S.particles.splice(i, 1);
+  }
+}
+
+// ---------- EVs ----------
+const inWindow = (h, a, b) => (a < b ? h >= a && h < b : h >= a || h < b);
+function bfs(from, to) {
+  const prev = new Int32Array(net.N).fill(-2); prev[from] = -1; const qq = [from];
+  while (qq.length) { const k = qq.shift(); if (k === to) break; for (const n of net.nbrs(k)) if (prev[n] === -2) { prev[n] = k; qq.push(n); } }
+  if (prev[to] === -2) return [];
+  const path = []; let k = to; while (k !== from && k >= 0) { path.unshift(k); k = prev[k]; } return path;
+}
+(() => {
+  const rnd = mulberry32(99);
+  S.cars = net.chargers.map((home) => { const node = net.nbrs(home)[0]; return { home, homeHour: 16.8 + rnd() * 3.5, departHour: 6.3 + rnd() * 2.6, node, prev: -1, next: home, s: rnd(), path: [], parked: false, soc: 0.35 + rnd() * 0.4, x: 0, y: 0, dx: 1, dy: 0 }; });
+  // through traffic: cars with no home charger that keep driving, so the bigger city's roads stay busy
+  for (let n = 0; n < 140; n++) { let node = Math.floor(rnd() * net.N); while (net.nbrs(node).length < 2) node = (node + 1) % net.N; S.cars.push({ home: -1, homeHour: 0, departHour: 0, node, prev: -1, next: net.nbrs(node)[0], s: rnd(), path: [], parked: false, soc: 0.6, x: 0, y: 0, dx: 1, dy: 0 }); }
+})();
+// how much traffic is about. Each car has its own cut-off, so they leave and rejoin the roads one by one.
+function traffic(h) {
+  // starts with the morning, most cars head home at the end of the day, and only a few drive around at night
+  const r = (a, b, x) => Math.min(1, Math.max(0, (x - a) / (b - a)));
+  if (h >= 5.6 && h < 7.2) return 0.06 + 0.94 * r(5.6, 7.2, h);
+  if (h >= 7.2 && h < 17.3) return 1;
+  if (h >= 17.3 && h < 19.8) return 1 - 0.78 * r(17.3, 19.8, h);
+  if (h >= 19.8 && h < 22.5) return 0.22 - 0.16 * r(19.8, 22.5, h);
+  return 0.06;
+}
+function updateCars(dt) {
+  // cars run on the same clock as the lighting: the wheel speeds up driving and charging together
+  const gameHours = S.playing ? dt * 24 / S.dayLen * S.speed : 0;
+  S.cars.forEach((car) => {
+    const wantHome = car.home >= 0 && inWindow(S.hour, car.homeHour, car.departHour);
+    if (car.parked) {
+      [car.x, car.y] = net.chargerPos.get(car.home);
+      if (car.soc < 1) car.soc = Math.min(1, car.soc + gameHours / CHARGE_HOURS);
+      if (!wantHome) { car.parked = false; car.node = car.home; car.next = net.nbrs(car.home)[0]; car.s = 0; car.path = []; }
+      return;
+    }
+    car.soc = Math.max(0.1, car.soc - gameHours * 0.05);
+    // off-duty cars slow to a stop and fade away, and come back in the morning
+    if (car.k === undefined) { car.k = Math.random(); car.vis = 1; }
+    const on = car.k < traffic(S.hour); car.vis += ((on ? 1 : 0) - car.vis) * Math.min(1, dt * 1.2);
+    if (!on) return;
+    let dist = 26 * dt * S.speed * Math.min(1, car.vis * 1.5);
+    while (dist > 0) {
+      const len = net.getPath(car.node, car.next).len, need = (1 - car.s) * len;
+      if (dist < need) { car.s += dist / len; break; }
+      dist -= need;
+      car.prev = car.node; car.node = car.next; car.s = 0;
+      if (wantHome) {
+        if (car.node === car.home) { car.parked = true; [car.x, car.y] = net.chargerPos.get(car.home); return; }
+        if (!car.path.length) car.path = bfs(car.node, car.home);
+        car.next = car.path.length ? car.path.shift() : net.nbrs(car.node)[0];
+      } else {
+        car.path = [];
+        const opts = net.nbrs(car.node).filter((n) => n !== car.prev);
+        const straight = car.prev >= 0 ? car.node * 2 - car.prev : -1;
+        car.next = opts.includes(straight) && Math.random() < 0.6 ? straight : (opts.length ? opts[Math.floor(Math.random() * opts.length)] : car.prev);
+      }
+    }
+    const [x, y, dx, dy] = at(net.getPath(car.node, car.next), car.s);
+    car.x = x - dy * 3.6; car.y = y + dx * 3.6; car.dx = dx; car.dy = dy;
+  });
+}
+const CHARGE_HOURS = 9; // an empty battery fills over about nine hours, so most cars charge well into the night
+
+// ---------- overlay (projected) ----------
+const v3 = new THREE.Vector3();
+function proj(x, y, z = 0) { v3.set(x, z, y).project(camera); return [(v3.x + 1) / 2 * S.W, (1 - v3.y) / 2 * S.H, v3.z, Math.abs(v3.x) < 1.15 && Math.abs(v3.y) < 1.15 && v3.z < 1]; }
+const tanHalf = () => Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+function scaleAt(x, y, z = 0) { v3.set(x, z, y); return (S.H / 2) / (tanHalf() * camera.position.distanceTo(v3)); }
+function rr(x, y, w, h, r) { ctx.beginPath(); if (ctx.roundRect) ctx.roundRect(x, y, w, h, r); else ctx.rect(x, y, w, h); }
+// concentric rings on the ground: dir +1 spreads outward (feeding power back to the grid, or an alarm),
+// dir -1 draws inward (taking power from the grid). Three rings, evenly staggered, fading at the outer edge.
+function rings(P, sc, rgb, a, dir, seed, t, r0 = 5, r1 = 20, rate = 0.5) {
+  // each ring is a crisp line inside a soft blurred halo of the same colour, so it glows without filling the area
+  const k1 = Math.min(sc, 1.6), A = Math.min(1, a * 1.4);
+  for (let k = 0; k < 3; k++) {
+    let ph = (((t * rate + seed + k / 3) % 1) + 1) % 1; if (dir < 0) ph = 1 - ph;
+    const R = (r0 + ph * (r1 - r0)) * sc, al = A * Math.sin(Math.PI * Math.min(1, ph * 1.15)) * (1 - ph * 0.5);
+    if (al <= 0.01) continue;
+    ctx.beginPath(); ctx.ellipse(P[0], P[1], R, R * 0.62, 0, 0, Math.PI * 2);
+    ctx.strokeStyle = `rgba(${rgb},${(al * 0.16).toFixed(3)})`; ctx.lineWidth = Math.max(5, 7 * k1); ctx.stroke();
+    ctx.strokeStyle = `rgba(${rgb},${(al * 0.3).toFixed(3)})`; ctx.lineWidth = Math.max(2.6, 3.4 * k1); ctx.stroke();
+    ctx.strokeStyle = `rgba(${rgb},${al.toFixed(3)})`; ctx.lineWidth = Math.max(1.2, 1.4 * k1); ctx.stroke();
+  }
+}
+const fract1 = (x) => x - Math.floor(x);
+// a pale overlay fill, dimmed with the light so it never glows brighter than the ground at dawn and dusk
+const pc = (r, g, b) => [r, g, b].map((v) => Math.round(v * (S.pf ?? 1))).join(',');
+function drawOverlay(c, t) {
+  ctx.clearRect(0, 0, S.W, S.H);
+  // the sun: a soft warm bloom on the horizon that slides across the top of the frame with the sun's bearing
+  { const Dy = S.day || 0, a = Math.min(1, c.sun * 2.5) * Dy;
+    if (a > 0.01) {
+      const v = sunDir.clone().transformDirection(camera.matrixWorldInverse), half = tanHalf(), asp = S.W / S.H;
+      const sx = Math.max(-0.2, Math.min(1.2, 0.5 + 0.5 * (v.x / Math.max(0.25, -v.z)) / (half * asp))) * S.W, sy = S.H * (0.02 + 0.06 * (1 - c.sun)), R = S.H * 0.42;
+      // one fixed gradient, moved and faded only with transform and opacity, so the browser never repaints it
+      const gl = document.getElementById('sunglow'), sc = (2 * R) / 100;
+      gl.style.transform = `translate(${(sx - R).toFixed(1)}px, ${(sy - R).toFixed(1)}px) scale(${sc.toFixed(3)})`; gl.style.transformOrigin = '0 0'; gl.style.opacity = a.toFixed(3);
+    } else document.getElementById('sunglow').style.opacity = '0'; }
+  const night = 1 - smooth(0, 0.25, c.sun), D = S.day || 0;
+  ctx.globalCompositeOperation = D > 0.5 ? 'source-over' : 'lighter'; ctx.lineCap = 'round';
+  // energy flowing, lit by the cursor: inside the spotlight each conductor carries its load colour in waves that
+  // run along the wire (with the load, or back toward the substation when the area exports solar). Short pieces
+  // follow the sag between poles; a span hidden behind a building is skipped.
+  const flowT = t, lw = (sc, hv) => Math.max(hv ? 2.1 : 1.6, Math.min(4.2, (hv ? 2 : 1.5) * sc));
+  const lightWire = (e) => {
+    const L = e.path.len; if (e.out) return;
+    const n = Math.max(1, Math.round(L / 32)), au = Math.abs(e.u), dir = e.u >= 0 ? 1 : -1, v = 22 + 26 * Math.min(1.5, au), o = e.backbone ? 1.2 : 0;
+    for (let i = 0; i < n; i++) {
+      const sm = (i + 0.5) / n, [mx, my] = at(e.path, sm), r = revealAt(mx, my); if (r < 0.05) continue;
+      const vis = e.vis || (e.vis = new Float32Array(n).fill(1)); vis[i] += ((hiddenByBuilding(mx, my, wireZ(e, sm)) ? 0 : 1) - vis[i]) * 0.12;
+      if (vis[i] < 0.02) continue; const rv = r * vis[i];
+      const sc = scaleAt(mx, my); ctx.lineWidth = lw(sc, e.backbone);
+      let prev = null;
+      for (let k = 0; k <= 6; k++) {
+        const ss = (i + k / 6) / n, [x, y, dx, dy] = at(e.path, ss), P = proj(x - dy * o, y + dx * o, wireZ(e, ss)); if (!P[3]) { prev = null; continue; }
+        if (prev) { const d = (ss - 0.5 / 6 / n) * L, ph = (((dir * d - v * flowT) / 46) % 1 + 1) % 1, b = 0.3 + 0.7 * ph * ph * ph;
+          ctx.beginPath(); ctx.moveTo(prev[0], prev[1]); ctx.lineTo(P[0], P[1]);
+          // a soft neon halo under the line, so the flow reads on the light daytime ground as it does at night
+          const lw0 = ctx.lineWidth; ctx.strokeStyle = capRGBA(au, Math.min(1, rv * b) * (D > 0.5 ? 0.42 : 0.32)); ctx.lineWidth = lw0 * 4; ctx.stroke();
+          ctx.strokeStyle = capRGBA(au, Math.min(1, rv * b)); ctx.lineWidth = lw0; ctx.stroke(); }
+        prev = P;
+      }
+    }
+  };
+  // a soft pool of light on the ground under the cursor, so the spotlight itself reads
+  { const cu = S.cur; if (cu.k > 0.02) { const P0 = proj(cu.x, cu.y, 0); if (P0[3]) {
+    const R = S.radius * scaleAt(cu.x, cu.y), Py = proj(cu.x, cu.y + S.radius * 0.7, 0), Px = proj(cu.x + S.radius * 0.7, cu.y, 0);
+    const sy = Math.max(0.3, Math.min(1, Math.hypot(Py[0] - P0[0], Py[1] - P0[1]) / Math.max(1, Math.hypot(Px[0] - P0[0], Px[1] - P0[1]))));
+    // two passes cross-faded with the light, never a switch at dusk: a faint green shade by day (the overlay is transparent, so a blend mode has nothing beneath it to blend with), and a
+    // green glow added only as the town gets dark, so the pool never washes out to white in the half-light
+    const wDay = smooth(0.35, 0.9, D), wNight = Math.pow(1 - smooth(0.1, 0.65, D), 1.5);
+    const pass = (mode, w, c0, c1) => { if (w < 0.01) return; ctx.save(); ctx.globalCompositeOperation = mode; ctx.translate(P0[0], P0[1]); ctx.scale(1, sy);
+      const g = ctx.createRadialGradient(0, 0, 0, 0, 0, R); g.addColorStop(0, c0(w)); g.addColorStop(0.55, c1(w)); g.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, R, 0, Math.PI * 2); ctx.fill(); ctx.restore(); };
+    pass('source-over', cu.k * wDay, (w) => `rgba(40,110,80,${(0.07 * w).toFixed(3)})`, (w) => `rgba(40,110,80,${(0.035 * w).toFixed(3)})`);
+    pass('lighter', cu.k * wNight, (w) => `rgba(95,233,160,${(0.13 * w).toFixed(3)})`, (w) => `rgba(95,233,160,${(0.065 * w).toFixed(3)})`); } } }
+  S.veh = [];
+  ctx.globalCompositeOperation = 'source-over';
+
+  net.ders.forEach((d) => {
+    const r = revealAt(d.x, d.y); const P = proj(d.x, d.y, d.kind === 'battery' ? 0 : 0.5); if (!P[3]) return;
+    const sc = scaleAt(d.x, d.y);
+    if (d.kind === 'battery') {
+      return;
+      const h = S.hour, level = h < 9 ? 0.2 : h < 15 ? 0.2 + 0.8 * (h - 9) / 6 : h < 17 ? 1 : h < 22 ? 1 - 0.8 * (h - 17) / 5 : 0.2;
+      const active = (h >= 9 && h < 15) || (h >= 17 && h < 22);
+      const a = 0.25 + 0.75 * r, w = 4.5 * sc, hh = 7 * sc;
+      ctx.strokeStyle = r > 0.1 ? `rgba(95,233,160,${a})` : `rgba(90,90,90,${a})`; ctx.lineWidth = Math.max(0.8, 0.8 * sc);
+      rr(P[0] - w / 2, P[1] - hh, w, hh, 1.2 * sc); ctx.stroke();
+      ctx.fillStyle = r > 0.1 ? `rgba(95,233,160,${(0.2 + 0.7 * r) * (active ? 0.75 + 0.25 * Math.sin(t * 5) : 1)})` : 'rgba(90,90,90,0.5)';
+      ctx.fillRect(P[0] - w / 2 + 1, P[1] - 1 - (hh - 2) * level, w - 2, (hh - 2) * level);
+    } else {
+      const a = (0.25 + 0.75 * r) * 0.9, R = 6 * sc;
+      ctx.save(); ctx.translate(P[0], P[1]); ctx.scale(1, 0.62); ctx.rotate(t * 0.4);
+      const ink = D > 0.5 ? '30,30,30' : '230,230,230';
+      ctx.setLineDash([2.2 * sc, 1.8 * sc]); ctx.strokeStyle = `rgba(${ink},${a})`; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(0, 0, R, 0, Math.PI * 2); ctx.stroke(); ctx.restore();
+      if (r > 0.2) { const ph = (t * 0.6 + d.x) % 1; ctx.strokeStyle = `rgba(${ink},${(1 - ph) * 0.35 * r})`; ctx.beginPath(); ctx.ellipse(P[0], P[1], R * (1 + ph * 2), R * 0.62 * (1 + ph * 2), 0, 0, Math.PI * 2); ctx.stroke(); }
+    }
+  });
+
+  ctx.globalCompositeOperation = 'source-over';
+
+  // rooftop solar generating: a gold pool on the roof with a slow outward pulse, in step with the sun
+  const sunUp = c.sun;
+  if (sunUp > 0.03) pvGlow.forEach((b) => {
+    if (b.lit === 0) return; // in a shadow: not generating
+    // how many panels pulse follows the sun: a few in the early morning, nearly all at midday, a few again by evening
+    const share = Math.pow(sunUp, 1.6), k = fract1(b.seed * 13.7 + b.x * 0.011); if (k > share) return;
+    const edge = Math.min(1, (share - k) * 8); // a panel fades in as the share passes it, so none pop on
+    if (revealAt(b.x, b.y) < 0.02) return;
+    if (hiddenByBuilding(b.x, b.y, b.h + Math.min(b.w, b.d) * 0.45 + 1)) return;
+    const P = proj(b.x, b.y, b.h + 0.5); if (!P[3]) return;
+    const r = revealAt(b.x, b.y), a = r * edge * (0.45 + 0.45 * sunUp);
+    rings(P, scaleAt(b.x, b.y, b.h), D > 0.5 ? '214,140,10' : '255,196,60', a, 1, b.y * 0.013, t, 4, 17, 0.45);
+  });
+
+
+  // home battery cabinets on the house walls: they fill from the roof solar through the middle of the day and empty
+  // into the evening peak. Under the cursor, green rings close in while charging and amber rings spread while discharging.
+  { const h = S.hour, level = h < 9 ? 0.2 : h < 15 ? 0.2 + 0.8 * (h - 9) / 6 : h < 17 ? 1 : h < 22 ? 1 - 0.8 * (h - 17) / 5 : 0.2;
+    const charging = h >= 9 && h < 15, dis = h >= 17 && h < 22;
+    uniforms.uBatLevel.value = level; uniforms.uBatCol.value.set(...(charging ? [0.37, 0.91, 0.63] : dis ? [1.0, 0.73, 0.27] : [0.59, 0.63, 0.67]));
+    const top = D > 0.5 ? `rgba(${pc(244,245,246)},0.95)` : 'rgba(20,22,26,0.95)', side = D > 0.5 ? `rgba(${pc(214,216,220)},0.95)` : 'rgba(11,12,15,0.95)', ink = D > 0.5 ? 'rgba(40,42,48,0.9)' : 'rgba(200,206,215,0.85)';
+    net.ders.forEach((d) => {
+      if (d.kind !== 'battery' || !(charging || dis)) return;
+      const r0 = revealAt(d.x, d.y); if (r0 < 0.05) return;
+      const P = proj(d.x, d.y, 2.2); if (!P[3]) return;
+      if (hiddenByBuilding(d.x + d.dx * 1.5, d.y + d.dy * 1.5, 2.5)) return;
+      const sc = scaleAt(d.x, d.y);
+      const r = revealAt(d.x, d.y); if (r > 0.05 && (charging || dis)) rings(P, sc, charging ? (D > 0.5 ? '20,150,85' : '95,233,160') : (D > 0.5 ? '205,120,10' : '255,186,70'), 0.8 * r, charging ? -1 : 1, d.ph * 6.28, t, 4, 15, 0.45);
+    });
+  }
+
+  if (S.carsOn) S.cars.forEach((car) => {
+    const cv = car.parked ? 1 : (car.vis ?? 1); if (cv < 0.02) return;
+    if (hiddenByBuilding(car.x, car.y, 1.5)) return;
+    S.veh.push(car.x, car.y);
+    const r = revealAt(car.x, car.y), P = proj(car.x, car.y, 1); if (!P[3]) return;
+    const sc = scaleAt(car.x, car.y);
+    const F = proj(car.x + car.dx * 5, car.y + car.dy * 5, 1), ang = Math.atan2(F[1] - P[1], F[0] - P[0]), fl = Math.hypot(F[0] - P[0], F[1] - P[1]) / (5 * sc);
+    const charging = car.parked && car.soc < 1, ca = charging ? r : 0;
+    if (charging) {
+      // a charging car draws from the grid: green rings close in on it, visible across the city
+      rings(P, sc, D > 0.5 ? '20,150,85' : '95,233,160', 0.85 * ca, -1, car.home * 0.13, t, 6, 22, 0.5);
+    }
+    ctx.save(); ctx.translate(P[0], P[1]); ctx.rotate(ang); ctx.scale(1, Math.max(0.55, Math.min(1, 1.6 - fl)));
+    if (!car.parked && night > 0.05 && r > 0.05) {
+      const g = ctx.createLinearGradient(8 * sc, 0, 40 * sc, 0); g.addColorStop(0, `rgba(255,236,190,${0.3 * night * r * cv})`); g.addColorStop(1, 'rgba(255,236,190,0)');
+      ctx.fillStyle = g; ctx.beginPath(); ctx.moveTo(8 * sc, -2.4 * sc); ctx.lineTo(40 * sc, -11 * sc); ctx.lineTo(40 * sc, 11 * sc); ctx.lineTo(8 * sc, 2.4 * sc); ctx.fill();
+    }
+    ctx.restore();
+    const rb = Math.max(r, ca * 0.8), ca_ = (0.85 + 0.15 * Math.min(1, rb * 1.4)) * cv, lwid = Math.max(0.7, 0.4 * sc);
+    const top = D > 0.5 ? `rgba(${pc(250,250,248)},${ca_})` : `rgba(16,17,20,${ca_})`, side = D > 0.5 ? `rgba(${pc(222,223,226)},${ca_})` : `rgba(9,10,12,${ca_})`;
+    const ink = D > 0.5 ? `rgba(30,30,34,${ca_})` : `rgba(215,220,228,${ca_})`, glass = D > 0.5 ? `rgba(70,80,95,${0.75 * ca_})` : `rgba(120,135,160,${0.55 * ca_})`;
+    // a car in true perspective: the body, and a glass cabin set back from the bonnet
+    const bx = vbox(car.x, car.y, car.dx, car.dy, -8, 8, -3.6, 3.6, 0.5, 2.3, top, side, ink, lwid);
+    vbox(car.x, car.y, car.dx, car.dy, -4.6, 2.6, -3.1, 3.1, 2.3, 3.7, top, glass, ink, lwid);
+    const dot = (u, v, z, r_, col) => { const p = bx.Pj(bx.W(u, v, z)); ctx.fillStyle = col; ctx.beginPath(); ctx.arc(p[0], p[1], Math.max(0.7, r_ * sc), 0, Math.PI * 2); ctx.fill(); };
+    if (!car.parked) {
+      const hl = `rgba(255,240,200,${(night > 0.05 ? 0.95 : 0.5) * ca_})`, tl = `rgba(230,40,40,${(night > 0.05 ? 0.9 : 0.5) * ca_})`;
+      dot(8.1, -2.4, 1.5, 0.55, hl); dot(8.1, 2.4, 1.5, 0.55, hl); dot(-8.1, -2.5, 1.5, 0.5, tl); dot(-8.1, 2.5, 1.5, 0.5, tl);
+    }
+    if (car.parked) {
+      // fill bar on the roof: grows while it charges, stays full once done
+      const ba = Math.max(charging ? 0.6 : 0.25, r), q = (u, v) => bx.Pj(bx.W(u, v, 3.75));
+      const quad = (u0, u1, col) => { const ps = [q(u0, -1.3), q(u1, -1.3), q(u1, 1.3), q(u0, 1.3)]; ctx.fillStyle = col; ctx.beginPath(); ps.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.closePath(); ctx.fill(); };
+      quad(-4, 2, `rgba(10,30,20,${(0.7 * ba).toFixed(3)})`); quad(-4, -4 + 6 * car.soc, `rgba(95,233,160,${ba.toFixed(3)})`);
+    }
+  });
+
+  // substations: the IEC transformer symbol, two overlapping circles
+  drawAnnotations(D, t);
+  drawHid(t);
+  drawOps(t);
+  drawFarm(t);
+  // vehicles drive under the wires: redraw the plain conductors over each one, then the lit flow on top
+  wiresOverVehicles(D);
+  net.edges.forEach(lightWire); net.exits.forEach(lightWire);
+  net.subPts.forEach(([x, y]) => {
+    const P = proj(x, y, 58); if (!P[3]) return;
+    stem(x, y, 58, 0.9, D > 0.5 ? '25,25,28' : '235,235,235');
+    const sc = Math.max(0.8, scaleAt(x, y));
+    badge(P, 1, 11 * sc, '235,235,235', () => { ctx.beginPath(); ctx.arc(-2.4 * sc, 0, 4.4 * sc, 0, Math.PI * 2); ctx.moveTo(2.4 * sc + 4.4 * sc, 0); ctx.arc(2.4 * sc, 0, 4.4 * sc, 0, Math.PI * 2); });
+  });
+}
+
+// ---------- IEC symbol annotations ----------
+// Each layer of the electricity network gets its IEC 60617 symbol, floating above the ground on a thin
+// leader stem. Away from the spotlight only the substations show; the rest appear as an area is revealed.
+const pvMarks = []; net.buildings.forEach((b) => { if (b.kind === 0 && b.solar && pvMarks.every((o) => Math.hypot(o.x - b.x, o.y - b.y) > 120)) pvMarks.push(b); });
+const pvGlow = []; net.buildings.forEach((b) => { if (b.solar && pvGlow.every((o) => Math.hypot(o.x - b.x, o.y - b.y) > 55)) pvGlow.push(b); });
+const breakers = net.subWire.map(([, [x, y]]) => ({ x, y }));
+const txMarks = []; net.txs.forEach((tx) => { if (txMarks.every((o) => Math.hypot(o.x - tx.x, o.y - tx.y) > 70)) txMarks.push(tx); });
+function stem(x, y, z, a, ink) {
+  const G = proj(x, y, 0), T = proj(x, y, z);
+  ctx.strokeStyle = `rgba(${ink},${(a * 0.45).toFixed(3)})`; ctx.lineWidth = 0.8; ctx.setLineDash([1.5, 2.2]);
+  ctx.beginPath(); ctx.moveTo(G[0], G[1]); ctx.lineTo(T[0], T[1]); ctx.stroke(); ctx.setLineDash([]);
+  ctx.fillStyle = `rgba(${ink},${(a * 0.7).toFixed(3)})`; ctx.beginPath(); ctx.ellipse(G[0], G[1], 1.6, 1, 0, 0, Math.PI * 2); ctx.fill();
+  return T;
+}
+// one shared badge for every IEC symbol: the substation's rounded box, symbol drawn inside at scale k
+function badge(P, a, half, ink, path, k = 1) {
+  // the same dark box at every hour: by day a soft shadow lifts it off the pale ground
+  const D = S.day || 0;
+  ctx.save(); ctx.translate(P[0], P[1]); ctx.lineCap = 'round'; ctx.setLineDash([]);
+  if (D > 0.05) { ctx.shadowColor = `rgba(0,0,0,${(0.35 * D * a).toFixed(3)})`; ctx.shadowBlur = 6; ctx.shadowOffsetY = 1.5; }
+  ctx.fillStyle = `rgba(14,15,18,${(0.92 * a).toFixed(3)})`; ctx.strokeStyle = `rgba(235,235,235,${(0.92 * a).toFixed(3)})`; ctx.lineWidth = 1.4;
+  rr(-half, -half, half * 2, half * 2, half * 0.36); ctx.fill(); ctx.shadowColor = 'transparent'; ctx.stroke();
+  ctx.scale(k, k); ctx.lineWidth = 1.1 / k;
+  ctx.strokeStyle = typeof ink === 'string' && ink.startsWith('rgba') ? ink : `rgba(${ink},${a.toFixed(3)})`; path(); ctx.stroke();
+  ctx.restore();
+}
+function drawAnnotations(D, t) {
+  const ink = D > 0.5 ? '25,25,28' : '235,235,235', glyph = '235,235,235';
+  const show = (x, y) => { const r = revealAt(x, y); return r > 0.08 ? Math.min(1, r * 1.3) : 0; };
+  const size = (x, y) => Math.max(5, Math.min(10, 9 * scaleAt(x, y)));
+  const box = (u) => u * 1.25;
+
+  // distribution transformer: two overlapping circles, in the colour of its loading
+  txMarks.forEach((tx) => {
+    const a = show(tx.x, tx.y); if (!a) return;
+    const z = 20, P = proj(tx.x, tx.y, z); if (!P[3]) return;
+    stem(tx.x, tx.y, z, a, ink); const u = size(tx.x, tx.y);
+    badge(P, a, box(u), capRGBA(Math.abs(tx.u), a), () => { ctx.beginPath(); ctx.arc(-u * 0.38, 0, u * 0.62, 0, Math.PI * 2); ctx.moveTo(u * 0.38 + u * 0.62, 0); ctx.arc(u * 0.38, 0, u * 0.62, 0, Math.PI * 2); }, 0.95);
+  });
+  // feeder circuit breaker where each feeder leaves its substation: switch blade with a cross on the contact
+  breakers.forEach((b) => {
+    const a = show(b.x, b.y); if (!a) return;
+    const z = 26, P = proj(b.x, b.y, z); if (!P[3]) return;
+    stem(b.x, b.y, z, a, ink); const u = size(b.x, b.y);
+    badge(P, a, box(u), glyph, () => {
+      ctx.beginPath(); ctx.moveTo(0, u); ctx.lineTo(0, u * 0.3); ctx.lineTo(-u * 0.6, -u * 0.55);
+      ctx.moveTo(0, -u * 0.6); ctx.lineTo(0, -u);
+      const k = u * 0.22; ctx.moveTo(-k, -u * 0.6 - k); ctx.lineTo(k, -u * 0.6 + k); ctx.moveTo(k, -u * 0.6 - k); ctx.lineTo(-k, -u * 0.6 + k);
+    }, 0.85);
+  });
+  // normally-open tie between feeders: an open switch blade, drawn in neutral ink because no power flows through it
+  net.ties.forEach((b) => {
+    const a = show(b.x, b.y); if (!a) return;
+    const z = 22, P = proj(b.x, b.y, z); if (!P[3]) return;
+    stem(b.x, b.y, z, a, ink); const u = size(b.x, b.y);
+    badge(P, a, box(u), glyph, () => { ctx.beginPath(); ctx.moveTo(-u, u * 0.45); ctx.lineTo(-u * 0.35, u * 0.45); ctx.lineTo(u * 0.45, -u * 0.35); ctx.moveTo(u * 0.35, u * 0.45); ctx.lineTo(u, u * 0.45); ctx.moveTo(u * 0.35, u * 0.15); ctx.lineTo(u * 0.35, u * 0.75); }, 0.85);
+  });
+  // rooftop solar: photovoltaic generator, a square with a diagonal and incoming light
+  pvMarks.forEach((b) => {
+    const a = show(b.x, b.y); if (!a) return;
+    const z = b.h + 12, P = proj(b.x, b.y, z); if (!P[3]) return;
+    stem(b.x, b.y, z, a * 0.6, ink); const u = size(b.x, b.y);
+    const sunInk = '245,211,114', lit = curves(S.hour).sun;
+    badge(P, a, box(u), lit > 0.05 ? sunInk : glyph, () => {
+      ctx.translate(u * 0.35, u * 0.35); ctx.beginPath(); ctx.rect(-u * 0.7, -u * 0.7, u * 1.4, u * 1.4); ctx.moveTo(-u * 0.7, u * 0.7); ctx.lineTo(u * 0.7, -u * 0.7);
+      for (const o of [0, 0.45]) { const sx = -u * 1.55 + o * u, sy = -u * 1.5; ctx.moveTo(sx, sy); ctx.lineTo(sx + u * 0.6, sy + u * 0.6); ctx.moveTo(sx + u * 0.6, sy + u * 0.6); ctx.lineTo(sx + u * 0.3, sy + u * 0.55); ctx.moveTo(sx + u * 0.6, sy + u * 0.6); ctx.lineTo(sx + u * 0.55, sy + u * 0.3); }
+    }, 0.62);
+  });
+  // home battery: two cells, long and short plates, pulsing while it charges or discharges
+  net.ders.forEach((d) => {
+    if (d.kind !== 'battery' || !d.badge) return;
+    const a = show(d.x, d.y); if (!a) return;
+    const z = (d.h || 6) + 14, P = proj(d.x, d.y, z); if (!P[3]) return;
+    stem(d.x, d.y, z, a * 0.6, ink); const u = size(d.x, d.y);
+    const h = S.hour, active = (h >= 9 && h < 15) || (h >= 17 && h < 22);
+    const col = active ? `rgba(95,233,160,${(a * (0.7 + 0.3 * Math.sin(t * 5))).toFixed(3)})` : glyph;
+    badge(P, a, box(u), col, () => {
+      ctx.beginPath(); ctx.moveTo(-u * 1.3, 0); ctx.lineTo(-u * 0.55, 0); ctx.moveTo(u * 0.55, 0); ctx.lineTo(u * 1.3, 0);
+      for (const x of [-0.55, 0.15]) { ctx.moveTo(x * u, -u * 0.85); ctx.lineTo(x * u, u * 0.85); ctx.moveTo((x + 0.4) * u, -u * 0.42); ctx.lineTo((x + 0.4) * u, u * 0.42); }
+    }, 0.72);
+  });
+}
+
+
+// ---------- HID incidents ----------
+// High-impedance detection flags one customer connection whose measured loop impedance runs well above what the
+// records predict: usually a failing joint or neutral on the service line. Up to three show at a time, each for
+// about 25 seconds, somewhere new each time: the service line flickers red, red rings pulse at the home and a
+// fault badge (the IEC fault arrow) rises above it. They show across the city, not only in the spotlight.
+const hid = { list: [], next: 2 }; window.__hid = hid;
+const hidRnd = mulberry32(4242);
+function updateHid() {
+  hid.list = hid.list.filter((h) => S.t - h.t0 < h.len + 6);
+  if (S.t > hid.next && hid.list.length < 3) {
+    for (let tries = 0; tries < 40; tries++) {
+      const dr = net.drops[Math.floor(hidRnd() * net.drops.length)];
+      if (dr.x1 < 300 || dr.y1 < 300 || dr.x1 > WW - 300 || dr.y1 > WH - 300) continue;
+      if (hid.list.some((h) => Math.hypot(h.dr.x1 - dr.x1, h.dr.y1 - dr.y1) < 700)) continue;
+      hid.list.push({ dr, t0: S.t, len: 22 + hidRnd() * 8 }); break;
+    }
+    hid.next = S.t + 6 + hidRnd() * 6;
+  }
+}
+function drawHid(t) {
+  hid.list.forEach((h) => {
+    const age = S.t - h.t0, life = Math.min(1, age / 1.5, (h.len - age) / 2); if (life <= 0) return;
+    const { x0, y0, x1, y1 } = h.dr, A = proj(x0, y0, 0.8), B = proj(x1, y1, 0.8); if (!B[3]) return;
+    const sc = scaleAt(x1, y1), flick = 0.55 + 0.45 * Math.abs(Math.sin(t * 11 + x1)) * (0.6 + 0.4 * Math.sin(t * 3.1));
+    ctx.save(); ctx.lineCap = 'round';
+    ctx.strokeStyle = `rgba(206,26,29,${(0.35 * life).toFixed(3)})`; ctx.lineWidth = 5 * sc; ctx.beginPath(); ctx.moveTo(A[0], A[1]); ctx.lineTo(B[0], B[1]); ctx.stroke();
+    ctx.strokeStyle = `rgba(255,70,60,${(life * flick).toFixed(3)})`; ctx.lineWidth = 1.8 * sc; ctx.beginPath(); ctx.moveTo(A[0], A[1]); ctx.lineTo(B[0], B[1]); ctx.stroke();
+    for (const o of [0, 0.5]) {
+      const ph = (t * 0.6 + o) % 1, R = (8 + ph * 34) * sc;
+      ctx.strokeStyle = `rgba(230,40,40,${((1 - ph) * 0.85 * life).toFixed(3)})`; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.ellipse(B[0], B[1], R, R * 0.62, 0, 0, Math.PI * 2); ctx.stroke();
+    }
+    ctx.restore();
+    const z = 30, P = proj(x1, y1, z); if (!P[3]) return;
+    stem(x1, y1, z, life, (S.day || 0) > 0.5 ? '25,25,28' : '235,235,235');
+    const u = Math.max(6, Math.min(11, 10 * scaleAt(x1, y1, z)));
+    // IEC 60617 fault: a zigzag arrow
+    badge(P, life, u * 1.25, `rgba(255,80,70,${(life * (0.75 + 0.25 * Math.sin(t * 6))).toFixed(3)})`, () => {
+      ctx.beginPath(); ctx.moveTo(-u * 0.75, -u * 0.8); ctx.lineTo(u * 0.1, -u * 0.05); ctx.lineTo(-u * 0.25, u * 0.15); ctx.lineTo(u * 0.7, u * 0.8);
+      ctx.moveTo(u * 0.7, u * 0.8); ctx.lineTo(u * 0.22, u * 0.68); ctx.moveTo(u * 0.7, u * 0.8); ctx.lineTo(u * 0.6, u * 0.32);
+    }, 0.95);
+  });
+}
+
+// ---------- overhead conductors as world-space pieces, bucketed for redrawing over vehicles ----------
+const WG = 40, wireBuckets = new Map();
+(() => {
+  const add = (a, b) => { const k = Math.floor((a[0] + b[0]) / 2 / WG) + ',' + Math.floor((a[2] + b[2]) / 2 / WG); let L = wireBuckets.get(k); if (!L) wireBuckets.set(k, (L = [])); L.push(a, b); };
+  const span = (path, hv, lv) => {
+    const n = Math.max(1, Math.round(path.len / 32)), tops = [];
+    for (let i = 0; i <= n; i++) tops.push(at(path, i / n));
+    const lines = []; if (hv) lines.push([-1.2, WIRE_HV], [1.2, WIRE_HV]); if (lv) lines.push([0, WIRE_LV]);
+    for (let i = 0; i < n; i++) lines.forEach(([o, H]) => {
+      const [x0, y0, dx0, dy0] = tops[i], [x1, y1, dx1, dy1] = tops[i + 1], a = [x0 - dy0 * o, y0 + dx0 * o], b = [x1 - dy1 * o, y1 + dx1 * o];
+      let prev = [a[0], H, a[1]];
+      for (let k = 1; k <= 4; k++) { const t = k / 4, cur = [a[0] + (b[0] - a[0]) * t, H - SAG * 4 * t * (1 - t), a[1] + (b[1] - a[1]) * t]; add(prev, cur); prev = cur; }
+    });
+  };
+  net.edges.forEach((e) => span(e.path, e.backbone, true)); net.ties.forEach((t) => span(t.path, true, false)); net.exits.forEach((x) => span(x.path, true, false));
+})();
+function wiresOverVehicles(D) {
+  // only the wire pieces right over a vehicle are redrawn, each fading out with its distance from the vehicle, so
+  // the redraw never pops on or off as traffic moves
+  const V = S.veh || [], best = new Map();
+  for (let q = 0; q < V.length; q += 2) {
+    const vx = V[q], vy = V[q + 1], gx = Math.floor(vx / WG), gy = Math.floor(vy / WG);
+    for (let ox = -1; ox <= 1; ox++) for (let oy = -1; oy <= 1; oy++) {
+      const L = wireBuckets.get((gx + ox) + ',' + (gy + oy)); if (!L) continue;
+      for (let j = 0; j < L.length; j += 2) { const a = L[j], b = L[j + 1], ex = b[0] - a[0], ez = b[2] - a[2], ll = ex * ex + ez * ez || 1;
+        const tt = Math.max(0, Math.min(1, ((vx - a[0]) * ex + (vy - a[2]) * ez) / ll)), dm = Math.hypot(a[0] + ex * tt - vx, a[2] + ez * tt - vy);
+        if (dm < 15) { const al = 1 - smooth(7, 15, dm); let m = best.get(L); if (!m) best.set(L, (m = new Map())); if (al > (m.get(j) || 0)) m.set(j, al); } }
+    }
+  }
+  const col = D > 0.5 ? '110,112,117' : '205,210,220'; ctx.lineWidth = 1;
+  best.forEach((m, L) => m.forEach((al, j) => { const a = L[j], b = L[j + 1], A = proj(a[0], a[2], a[1]), B = proj(b[0], b[2], b[1]); if (!A[3] || !B[3]) return;
+    ctx.strokeStyle = `rgba(${col},${(al * (D > 0.5 ? 1 : 0.85)).toFixed(3)})`; ctx.beginPath(); ctx.moveTo(A[0], A[1]); ctx.lineTo(B[0], B[1]); ctx.stroke(); }));
+}
+
+// ---------- occlusion for things drawn on the 2D overlay ----------
+// Cars and trucks are drawn on the overlay canvas, which has no depth, so each one checks whether a building
+// stands between it and the camera: a coarse height grid of the buildings, sampled along the line of sight.
+const HG = 8, hgW = Math.ceil(WW / HG) + 2, hgH = Math.ceil(WH / HG) + 2, hgrid = new Float32Array(hgW * hgH);
+net.buildings.forEach((b) => { if (b.h < 2) return; const r = Math.min(b.w, b.d) * 0.45, R = Math.max(b.w, b.d) * 0.45, c = Math.cos(b.rot), sn = Math.sin(b.rot);
+  for (let gx = Math.floor((b.x - R) / HG); gx <= Math.ceil((b.x + R) / HG); gx++) for (let gy = Math.floor((b.y - R) / HG); gy <= Math.ceil((b.y + R) / HG); gy++) {
+    const px = gx * HG + HG / 2 - b.x, py = gy * HG + HG / 2 - b.y, u = c * px + sn * py, v = -sn * px + c * py;
+    if (Math.abs(u) > b.w / 2 || Math.abs(v) > b.d / 2 || gx < 0 || gy < 0 || gx >= hgW || gy >= hgH) continue;
+    const i = gy * hgW + gx; hgrid[i] = Math.max(hgrid[i], b.h + (b.kind === 0 && b.seed < 0.5 ? Math.min(b.w, b.d) * 0.42 : 0)); } });
+{ const tx = new THREE.DataTexture(hgrid, hgW, hgH, THREE.RedFormat, THREE.FloatType); tx.minFilter = tx.magFilter = THREE.NearestFilter; tx.needsUpdate = true;
+  uniforms.uHG.value = tx; uniforms.uHGs.value.set(hgW, hgH); }
+
+// ---------- trees ----------
+// Low-poly trees in the same quiet outline style as the houses: groves in the parks and gardens behind the houses,
+// thicker where the noise says the suburb is leafier. Never on streets, buildings, the substation yards or the farm.
+{
+  const sw = Math.round(WW / 4), sh = Math.round(WH / 4), mc = document.createElement('canvas'); mc.width = sw; mc.height = sh;
+  const mx = mc.getContext('2d'); mx.drawImage(tex.cC, 0, 0, sw, sh); const md = mx.getImageData(0, 0, sw, sh).data;
+  const px = (x, y) => { const i = ((Math.min(sh - 1, Math.max(0, y / 4 | 0))) * sw + Math.min(sw - 1, Math.max(0, x / 4 | 0))) * 4; return [md[i], md[i + 1]]; };
+  const clearOf = (x, y, b = 2) => { for (let ox = -2; ox <= 2; ox++) for (let oy = -2; oy <= 2; oy++) { if (px(x + ox * 4, y + oy * 4)[0] > 8) return false; if (Math.abs(ox) > b || Math.abs(oy) > b) continue; const gx = ((x + ox * 4) / HG) | 0, gy = ((y + oy * 4) / HG) | 0; if (gx >= 0 && gy >= 0 && gx < hgW && gy < hgH && hgrid[gy * hgW + gx] > 0) return false; } return true; };
+  const keepOut = [...net.subYards.map((Y_) => [Y_.x, Y_.y, Math.max(Y_.w, Y_.d) * 0.8])];
+  if (net.farm) keepOut.push([net.farm.x, net.farm.y, Math.max(net.farm.w, net.farm.d) * 0.8]);
+  const ok = (x, y) => keepOut.every(([kx, ky, r]) => Math.hypot(x - kx, y - ky) > r);
+  const rr_ = mulberry32(4242), T = [];
+  // the wires sit on the verge offset by (+OFF, +OFF) from the street centre, so trees take the other verge
+  const treeSide = (k, n, x, y, dx, dy) => (dx - dy > 0 ? -1 : 1);
+
+  // park groves
+  net.parks.forEach((poly) => { const [A, B_, C, D_] = poly, n = 26;
+    for (let i = 0; i < n; i++) { const u = 0.1 + 0.8 * rr_(), v = 0.1 + 0.8 * rr_(), x = (A[0] * (1 - u) + B_[0] * u) * (1 - v) + (D_[0] * (1 - u) + C[0] * u) * v, y = (A[1] * (1 - u) + B_[1] * u) * (1 - v) + (D_[1] * (1 - u) + C[1] * u) * v;
+      if (ok(x, y) && clearOf(x, y)) T.push([x, y, 0.9 + 0.5 * rr_(), rr_()]); } });
+  // garden trees
+  for (let i = 0, cap = T.length + 3500; i < 60000 && T.length < cap; i++) { const x = rr_() * WW, y = rr_() * WH; if (rr_() > 0.25 + 0.75 * smooth(0.3, 0.65, fbm(x / 380, y / 380, 11))) continue;
+    if (px(x, y)[1] > 8 || !ok(x, y) || !clearOf(x, y, 1)) continue; T.push([x, y, 0.5 + 0.3 * rr_(), rr_()]); }
+  // street trees: a row along the verge on the side away from the poles, so they never grow into the wires
+  for (let k = 0; k < net.N; k++) net.nbrs(k).forEach((n) => { if (n < k) return;
+    const p = net.getPath(k, n), L = p.len; if (L < 40) return;
+    for (let d = 14; d < L - 14; d += 20 + rr_() * 10) { if (rr_() < 0.22) continue;
+      const [x, y, dx, dy] = at(p, d / L), side = treeSide(k, n, x, y, dx, dy);
+      const tx_ = x - dy * 10.5 * side, ty_ = y + dx * 10.5 * side;
+      if (!ok(tx_, ty_)) continue; const gx = (tx_ / HG) | 0, gy = (ty_ / HG) | 0; if (gx < 0 || gy < 0 || gx >= hgW || gy >= hgH || hgrid[gy * hgW + gx] > 0) continue;
+      T.push([tx_, ty_, 0.42 + 0.14 * rr_(), rr_()]); } });
+  // one geometry: a trunk and a faceted canopy, with barycentric coordinates for the facet outlines
+  const parts = [[new THREE.CylinderGeometry(0.35, 0.45, 4, 5).translate(0, 2, 0), 0], [new THREE.IcosahedronGeometry(4.2, 0).scale(1, 1.15, 1).translate(0, 7.6, 0), 1]];
+  const pos = [], bar = [], part = [];
+  parts.forEach(([g, k]) => { const ng = g.toNonIndexed(), P = ng.attributes.position.array; for (let i = 0; i < P.length; i += 9) { pos.push(...P.slice(i, i + 9)); bar.push(1, 0, 0, 0, 1, 0, 0, 0, 1); part.push(k, k, k); } });
+  const tg = new THREE.BufferGeometry(); tg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); tg.setAttribute('aBar', new THREE.Float32BufferAttribute(bar, 3)); tg.setAttribute('aPart', new THREE.Float32BufferAttribute(part, 1));
+  const TREE_VS = `
+attribute vec3 aBar; attribute float aPart; varying vec3 vW, vB; varying float vPart, vSeed;
+void main(){ vec4 w = modelMatrix * instanceMatrix * vec4(position, 1.0); vW = w.xyz; vB = aBar; vPart = aPart; vSeed = fract(instanceMatrix[3].x * 0.013 + instanceMatrix[3].z * 0.007); gl_Position = projectionMatrix * viewMatrix * w; }`;
+  const TREE_FS = `
+precision highp float;
+varying vec3 vW, vB; varying float vPart, vSeed;
+${COMMON}
+void main(){
+  vec3 n = normalize(cross(dFdx(vW), dFdy(vW))); if (n.y < 0.0) n = -n;
+  float sa = 3.14159 * (uHour - 6.0) / 12.0; vec3 L = normalize(vec3(cos(sa), 0.25 + 0.9 * uSun, -0.35));
+  float lam = max(dot(n, L), 0.0) * uSun;
+  // tinted from the ground colour, like the houses, so trees follow the light through dawn and dusk instead of glowing
+  vec3 tint = mix(vec3(0.86, 0.95, 0.80), vec3(0.93, 0.96, 0.82), vSeed);
+  vec3 fill = vPart > 0.5 ? uLot * tint * (0.88 + 0.22 * lam) + vec3(0.0, 0.008, 0.004) * (1.0 - uDay) : uLot * vec3(0.74, 0.70, 0.66);
+  float fl = dot(fill, vec3(0.3, 0.59, 0.11));
+  vec3 ink = mix(min(fill + vec3(0.30, 0.36, 0.32), vec3(0.5, 0.58, 0.52)), fill * 0.45, smoothstep(0.22, 0.4, fl));
+  vec3 d = vB / max(fwidth(vB), vec3(1e-4)); float line = 1.0 - smoothstep(0.6, 1.6, min(min(d.x, d.y), d.z));
+  line *= 1.0 - 0.6 * smoothstep(1800.0, 4400.0, length(vW - cameraPosition));
+  vec3 c = mix(fill, ink, line * (vPart > 0.5 ? 0.45 : 0.6));
+  gl_FragColor = vec4(fogged(c, vW), 1.0);
+}`;
+  const trees = new THREE.InstancedMesh(tg, new THREE.ShaderMaterial({ vertexShader: TREE_VS, fragmentShader: TREE_FS, uniforms }), T.length);
+  T.forEach(([x, y, s, r], i) => { q.setFromAxisAngle(yAxis, r * 6.28); m4.compose(new THREE.Vector3(x, 0, y), q, new THREE.Vector3(s, s * (0.9 + 0.25 * r), s)); trees.setMatrixAt(i, m4); });
+  trees.frustumCulled = false; scene.add(trees);
+  const ts = new THREE.InstancedMesh(tg, shadowMat, T.length); ts.instanceMatrix = trees.instanceMatrix; ts.frustumCulled = false; ts.renderOrder = 1; scene.add(ts);
+  window.__trees = T.length;
+}
+const camW = new THREE.Vector3();
+function hiddenByBuilding(x, y, z) {
+  camW.copy(camera.position); const dx = camW.x - x, dz = camW.z - y, dh = Math.hypot(dx, dz) || 1, slope = (camW.y - z) / dh;
+  const ux = dx / dh, uz = dz / dh, maxD = Math.min(dh, 170 / Math.max(0.05, slope));
+  for (let d = 5; d < maxD; d += 4) { const px = x + ux * d, py = y + uz * d, gx = (px / HG) | 0, gy = (py / HG) | 0; if (gx < 0 || gy < 0 || gx >= hgW || gy >= hgH) continue; if (hgrid[gy * hgW + gx] > z + slope * d) return true; }
+  return false;
+}
+
+// is a rooftop in direct sun? march from just past its own roof toward the sun over the building height grid
+function sunlit(b) {
+  const lx = sunDir.x, lz = sunDir.z, lh = Math.hypot(lx, lz) || 1e-3, slope = sunDir.y / lh, ux = lx / lh, uz = lz / lh;
+  const pit = b.kind === 0 && b.seed < 0.5, z = b.h + (pit ? Math.min(b.w, b.d) * 0.2 : 0.5), d0 = Math.max(b.w, b.d) * 0.6, maxD = Math.min(900, 170 / Math.max(0.05, slope));
+  for (let d = d0; d < maxD; d += 4) { const gx = ((b.x + ux * d) / HG) | 0, gy = ((b.y + uz * d) / HG) | 0; if (gx < 0 || gy < 0 || gx >= hgW || gy >= hgH) break; if (hgrid[gy * hgW + gx] > z + slope * d) return 0; }
+  return 1;
+}
+const solarB = []; B.forEach((b, i) => { if (b.solar) solarB.push([b, i, b.kind === 0 && b.seed < 0.5 ? pitched.indexOf(b) : -1]); });
+let litTick = 0;
+function updateSunlit() {
+  if (litTick++ % 12) return;
+  solarB.forEach(([b, i, ri]) => { const v = sunlit(b); b.lit = v; bldLit.array[i] = v; if (ri >= 0) roofLit.array[ri] = v; });
+  bldLit.needsUpdate = true; roofLit.needsUpdate = true;
+}
+
+// ---------- network events ----------
+// Broken pole: a pole goes down (storm, vehicle), the protection upstream trips and everything downstream of it
+// loses supply: no flow on those wires, homes go dark. A crew truck arrives, replaces the pole and power returns.
+// HID detections also get a crew: the truck pulls up at the home and the fault clears when the joint is repaired.
+const ops = { list: [], next: 1.5 }; window.__ops = ops;
+const opsRnd = mulberry32(777);
+const gameNow = () => (S.at || 0) * 24 / S.dayLen;
+function updateOps() {
+  const g = gameNow();
+  ops.list = ops.list.filter((o) => g - o.g0 < o.len + 2); // kept a little past the repair so the truck can drive away
+  if (g > ops.next && ops.list.length < 2) {
+    for (let tries = 0; tries < 60; tries++) {
+      const ei = Math.floor(opsRnd() * net.edges.length), e = net.edges[ei];
+      if (e.path.len < 70 || !net.children[e.a] || net.edgeOf[e.a] < 0) continue;
+      const out = [ei], q = [e.b]; while (q.length) { const k = q.pop(); net.children[k].forEach((c) => { out.push(net.edgeOf[c]); q.push(c); }); }
+      if (out.length < 3 || out.length > 40) continue;
+      let cx = 0, cy = 0; out.forEach((i) => { const [x, y] = at(net.edges[i].path, 0.5); cx += x; cy += y; }); cx /= out.length; cy /= out.length;
+      let r = 0; out.forEach((i) => net.edges[i].path.pts.forEach(([x, y]) => { r = Math.max(r, Math.hypot(x - cx, y - cy)); }));
+      if (cx < 450 || cy < 350 || cx > WW - 450 || cy > WH - 350 || ops.list.some((o) => Math.hypot(o.cx - cx, o.cy - cy) < 900)) continue;
+      const n = Math.max(1, Math.round(e.path.len / 32)), f = (Math.floor(n / 2) + 0.5) / n, [x, y, dx, dy] = at(e.path, f);
+      ops.list.push({ kind: 'pole', ei, out, x, y, dx, dy, cx, cy, r: Math.min(520, r + 70), g0: g, len: 3 + opsRnd() * 1.5 });
+      break;
+    }
+    ops.next = g + 5 + opsRnd() * 5;
+  }
+  net.edges.forEach((e) => { e.out = false; });
+  const U = uniforms.uOut.value; U.forEach((v) => v.set(0, 0, 1, 0));
+  ops.list.forEach((o, i) => {
+    const ph = (g - o.g0) / o.len, off = ph < 0.85;
+    if (off) o.out.forEach((k) => { net.edges[k].out = true; });
+    if (i < 3) U[i].set(o.cx, o.cy, o.r, Math.min(1, ph / 0.03) * (off ? 1 : Math.max(0, 1 - (ph - 0.85) / 0.05)));
+  });
+}
+// nearest point on the road centreline of a span (between its two street nodes), moved into the near-side lane
+const onRoad = (e, x, y) => { const ax = net.nx[e.a], ay = net.ny[e.a], bx = net.nx[e.b], by = net.ny[e.b], L = Math.hypot(bx - ax, by - ay) || 1, ux = (bx - ax) / L, uy = (by - ay) / L;
+  const t = Math.max(12, Math.min(L - 12, (x - ax) * ux + (y - ay) * uy)), px = ax + ux * t, py = ay + uy * t, side = Math.sign((x - px) * -uy + (y - py) * ux) || 1;
+  return [px - uy * 3.6 * side, py + ux * 3.6 * side]; };
+// a crew truck's trip: in from the corner before the job, park in the near lane, then on past the next corner
+const TRUCK_V = 40;
+function makeTrip(e, x, y) {
+  const ax = net.nx[e.a], ay = net.ny[e.a], bx = net.nx[e.b], by = net.ny[e.b], L = Math.hypot(bx - ax, by - ay) || 1, ux = (bx - ax) / L, uy = (by - ay) / L;
+  const tt = Math.max(12, Math.min(L - 12, (x - ax) * ux + (y - ay) * uy)), C = [ax + ux * tt, ay + uy * tt];
+  const prev = net.nbrs(e.a).find((n) => n !== e.b), next = net.nbrs(e.b).find((n) => n !== e.a);
+  const inPts = [...(prev !== undefined ? net.getPath(prev, e.a).pts : [[ax, ay]]), C];
+  const outPts = [C, ...(next !== undefined ? net.getPath(e.b, next).pts : [[bx, by]])];
+  return { inP: mkPath(inPts), outP: mkPath(outPts) };
+}
+// where a trip puts the truck at anim time now: null before it appears or after it has gone
+function tripPos(trip, arriveAt, leaveAt, now) {
+  let path, s, moving = true;
+  if (now < arriveAt) { const d = trip.inP.len - (arriveAt - now) * TRUCK_V; if (d < 0) return null; path = trip.inP; s = d / path.len; }
+  else if (now < leaveAt) { path = trip.inP; s = 1; moving = false; }
+  else { const d = (now - leaveAt) * TRUCK_V; if (d > trip.outP.len) return null; path = trip.outP; s = d / path.len; }
+  const [x, y, dx, dy] = at(path, Math.max(0, Math.min(1, s)));
+  return { x: x - dy * 3.6, y: y + dx * 3.6, dx, dy, moving, a: Math.min(1, s * path.len / 10, path === trip.outP ? (path.len - s * path.len) / 10 : 1) };
+}
+// a crew truck: white body, darker cab, amber beacons flashing and a soft amber glow on the road
+// A vehicle part as a box in world space, projected with the camera, so cars and trucks foreshorten in true
+// perspective. Only the faces turned toward the camera are drawn: sides a shade darker than the top.
+const camP = new THREE.Vector3();
+function vbox(cx, cy, dx, dy, u0, u1, v0, v1, z0, z1, top, side, ink, lwid) {
+  const W = (u, v, z) => [cx + dx * u - dy * v, cy + dy * u + dx * v, z], Pj = (p) => proj(p[0], p[1], p[2]);
+  const c = [[u0, v0], [u1, v0], [u1, v1], [u0, v1]], lo = c.map(([u, v]) => Pj(W(u, v, z0))), hi = c.map(([u, v]) => Pj(W(u, v, z1)));
+  camP.copy(camera.position); const um = (u0 + u1) / 2, vm = (v0 + v1) / 2, zm = (z0 + z1) / 2;
+  const toCam = (u, v, z) => { const [wx, wy] = W(u, v, z); return [camP.x - wx, camP.z - wy, camP.y - z]; };
+  const face = (pts, fill) => { ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]); for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]); ctx.closePath(); if (fill) { ctx.fillStyle = fill; ctx.fill(); } if (ink) { ctx.strokeStyle = ink; ctx.lineWidth = lwid; ctx.stroke(); } };
+  // sides: outward normals along +u, -u, +v, -v
+  [[1, 2, [dx, dy], u1, vm], [3, 0, [-dx, -dy], u0, vm], [2, 3, [-dy, dx], um, v1], [0, 1, [dy, -dx], um, v0]].forEach(([i, j, n, uu, vv]) => {
+    const tc = toCam(uu, vv, zm); if (n[0] * tc[0] + n[1] * tc[1] <= 0) return; face([lo[i], lo[j], hi[j], hi[i]], side); });
+  if (camP.y > z1) face(hi, top);
+  return { W, Pj };
+}
+function drawTruck(x, y, dx, dy, a, t, moving = false) {
+  if (hiddenByBuilding(x, y, 2)) return;
+  const P = proj(x, y, 0.6); if (!P[3] || a <= 0) return;
+  S.veh.push(x, y);
+  const Q = proj(x + dx * 5, y + dy * 5, 0.6), sc = scaleAt(x, y), ang = Math.atan2(Q[1] - P[1], Q[0] - P[0]), fl = Math.hypot(Q[0] - P[0], Q[1] - P[1]) / (5 * sc), D = S.day || 0, night = 1 - smooth(0, 0.25, curves(S.hour).sun);
+  const blink = Math.sin(t * 9) > 0;
+  const g = ctx.createRadialGradient(P[0], P[1], 0, P[0], P[1], 34 * sc);
+  if (!moving) g.addColorStop(0, `rgba(255,170,40,${(0.35 * a * (blink ? 1 : 0.55)).toFixed(3)})`); else g.addColorStop(0, 'rgba(255,170,40,0)'); g.addColorStop(1, 'rgba(255,170,40,0)');
+  ctx.save(); ctx.globalCompositeOperation = D > 0.5 ? 'source-over' : 'lighter'; ctx.fillStyle = g; ctx.beginPath(); ctx.ellipse(P[0], P[1], 34 * sc, 22 * sc, 0, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+  // a line-crew truck in the same outline style as the cars, a little longer: cab with windscreen, a tray with
+  // the folded platform boom drawn as an outline, and two amber beacons on the cab roof that flash in turn
+  ctx.save(); ctx.translate(P[0], P[1]); ctx.rotate(ang); ctx.scale(1, Math.max(0.55, Math.min(1, 1.6 - fl)));
+  if (moving && night > 0.05) { const hg = ctx.createLinearGradient(10 * sc, 0, 44 * sc, 0); hg.addColorStop(0, `rgba(255,236,190,${0.3 * night * a})`); hg.addColorStop(1, 'rgba(255,236,190,0)'); ctx.fillStyle = hg; ctx.beginPath(); ctx.moveTo(10 * sc, -2.6 * sc); ctx.lineTo(44 * sc, -12 * sc); ctx.lineTo(44 * sc, 12 * sc); ctx.lineTo(10 * sc, 2.6 * sc); ctx.fill(); }
+  ctx.restore();
+  // the truck itself: a tray with the folded platform boom, and a taller cab with windscreen, lights and beacons
+  const top = D > 0.5 ? `rgba(${pc(250,250,248)},${a})` : `rgba(16,17,20,${a})`, side = D > 0.5 ? `rgba(${pc(222,223,226)},${a})` : `rgba(9,10,12,${a})`;
+  const ink = D > 0.5 ? `rgba(30,30,34,${a})` : `rgba(215,220,228,${a})`, glass = D > 0.5 ? `rgba(70,80,95,${0.8 * a})` : `rgba(120,135,160,${0.6 * a})`, lwid = Math.max(0.7, 0.4 * sc);
+  vbox(x, y, dx, dy, -10, 3.2, -3.8, 3.8, 0.6, 2.4, top, side, ink, lwid);
+  vbox(x, y, dx, dy, -8, 1.5, -1.1, 1.1, 2.4, 3.4, null, null, ink, lwid);
+  const cab = vbox(x, y, dx, dy, 3.6, 10, -3.6, 3.6, 0.6, 4.6, top, side, ink, lwid);
+  vbox(x, y, dx, dy, 9.9, 10.05, -3, 3, 2.6, 4.3, glass, glass, null, 0);
+  const dot = (u, v, z, r_, col) => { const p = cab.Pj(cab.W(u, v, z)); ctx.fillStyle = col; ctx.beginPath(); ctx.arc(p[0], p[1], Math.max(0.8, r_ * sc), 0, Math.PI * 2); ctx.fill(); };
+  dot(5.4, -2, 5, 0.9, `rgba(255,${blink ? 175 : 95},20,${a})`); dot(5.4, 2, 5, 0.9, `rgba(255,${blink ? 95 : 175},20,${a})`);
+  const hl = `rgba(255,240,200,${(moving ? (night > 0.05 ? 0.95 : 0.5) : 0.25) * a})`, tl = `rgba(230,40,40,${(moving ? 0.9 : 0.4) * a})`;
+  dot(10.1, -2.6, 1.6, 0.6, hl); dot(10.1, 2.6, 1.6, 0.6, hl); dot(-10.1, -2.9, 1.6, 0.55, tl); dot(-10.1, 2.9, 1.6, 0.55, tl);
+}
+// battery farm: charges from midday solar, discharges into the evening peak; each container shows its charge
+function drawFarm(t) {
+  const F = net.farm; if (!F) return;
+  const c = curves(S.hour), h = S.hour, D = S.day || 0;
+  const charging = c.sun > 0.25, discharging = !charging && c.evening > 0.35;
+  const soc = h < 9 ? 0.15 : h < 15 ? 0.15 + 0.85 * (h - 9) / 6 : h < 17 ? 1 : h < 22 ? 1 - 0.85 * (h - 17) / 5 : 0.15;
+  const col = charging ? '95,233,160' : discharging ? '255,180,60' : '150,160,170', r = revealAt(F.x, F.y);
+  F.cont.forEach(([x, y], i) => {
+    if (hiddenByBuilding(x, y, 5)) return;
+    const P = proj(x, y, 5.4); if (!P[3]) return;
+    const sc = scaleAt(x, y, 5), w = 9 * sc, hh = 2.2 * sc;
+    ctx.fillStyle = D > 0.5 ? 'rgba(30,30,34,0.55)' : 'rgba(10,11,14,0.75)'; rr(P[0] - w / 2, P[1] - hh / 2, w, hh, hh / 2); ctx.fill();
+    ctx.fillStyle = `rgba(${col},${(0.9 * r).toFixed(3)})`; rr(P[0] - w / 2, P[1] - hh / 2, w * soc, hh, hh / 2); ctx.fill();
+  });
+  { const G = proj(F.x, F.y, 0.5); if (G[3] && (charging || discharging)) rings(G, scaleAt(F.x, F.y), col, 0.8 * r, charging ? -1 : 1, 0, t, 30, Math.max(F.w, F.d) * 0.9, 0.35); }
+  const z = 30, P = proj(F.x, F.y, z); if (!P[3]) return;
+  const ink = D > 0.5 ? '25,25,28' : '235,235,235', u = Math.max(6, Math.min(11, 10 * scaleAt(F.x, F.y, z)));
+  stem(F.x, F.y, z, 0.9, ink);
+  badge(P, 0.95, u * 1.25, col, () => { ctx.beginPath(); ctx.moveTo(-u * 0.9, 0); ctx.lineTo(-u * 0.35, 0); ctx.moveTo(-u * 0.35, -u * 0.7); ctx.lineTo(-u * 0.35, u * 0.7); ctx.moveTo(-u * 0.05, -u * 0.35); ctx.lineTo(-u * 0.05, u * 0.35); ctx.moveTo(u * 0.25, -u * 0.7); ctx.lineTo(u * 0.25, u * 0.7); ctx.moveTo(u * 0.55, -u * 0.35); ctx.lineTo(u * 0.55, u * 0.35); ctx.moveTo(u * 0.55, 0); ctx.lineTo(u * 0.9, 0); }, 0.9);
+}
+function drawOps(t) {
+  const g = gameNow(), D = S.day || 0, ink = D > 0.5 ? '25,25,28' : '235,235,235';
+  ops.list.forEach((o) => {
+    { const k = S.dayLen / 24, tr = (o.trip ||= makeTrip(net.edges[o.ei], o.x - o.dx * 24, o.y - o.dy * 24)), q = tripPos(tr, (o.g0 + 0.2 * o.len) * k, (o.g0 + 0.9 * o.len) * k, S.at || 0); if (q) drawTruck(q.x, q.y, q.dx, q.dy, q.a, t, q.moving); }
+    const ph = (g - o.g0) / o.len, life = Math.min(1, ph / 0.02, (1 - ph) / 0.04); if (life <= 0) return;
+    const broken = ph < 0.8;
+    if (broken) {
+      // the downed pole lies across the verge with its wires dragged to the ground; it sparks at first
+      const base = proj(o.x, o.y, 0), top = proj(o.x - o.dy * 9 + o.dx * 3, o.y + o.dx * 9 + o.dy * 3, 2.5); if (!base[3]) return;
+      const sc = scaleAt(o.x, o.y);
+      // the outage: slow red rings spread from the fault across the area it has blacked out
+      rings(base, sc, '220,40,40', 0.8 * life * revealAt(o.x, o.y), 1, 0, t, 8, Math.min(140, o.r * 0.35), 0.3);
+      ctx.save(); ctx.lineCap = 'round';
+      ctx.strokeStyle = `rgba(${ink},${life})`; ctx.lineWidth = 2.2 * sc; ctx.beginPath(); ctx.moveTo(base[0], base[1]); ctx.lineTo(top[0], top[1]); ctx.stroke();
+      [-14, 14].forEach((k) => { const w = proj(o.x + o.dx * k, o.y + o.dy * k, WIRE_LV - 1); ctx.strokeStyle = `rgba(206,26,29,${(0.8 * life).toFixed(3)})`; ctx.lineWidth = 1 * sc; ctx.beginPath(); ctx.moveTo(w[0], w[1]); ctx.quadraticCurveTo(base[0], base[1] + 4 * sc, top[0], top[1]); ctx.stroke(); });
+      if (ph < 0.15) for (let k = 0; k < 5; k++) { const a = Math.random(); ctx.fillStyle = `rgba(255,${200 + Math.random() * 55 | 0},120,${a * life})`; ctx.beginPath(); ctx.arc(top[0] + (Math.random() - 0.5) * 10 * sc, top[1] + (Math.random() - 0.5) * 8 * sc, 1.2 * sc, 0, Math.PI * 2); ctx.fill(); }
+      ctx.restore();
+      const z = 28, P = proj(o.x, o.y, z), u = Math.max(6, Math.min(11, 10 * scaleAt(o.x, o.y, z)));
+      if (P[3]) { stem(o.x, o.y, z, life, ink); badge(P, life, u * 1.25, `rgba(255,80,70,${(life * (0.75 + 0.25 * Math.sin(t * 6))).toFixed(3)})`, () => { faultGlyph(u); }, 0.95); }
+    }
+  });
+  hid.list.forEach((h) => { const tr = (h.trip ||= makeTrip(net.edges[h.dr.edge], h.dr.x0, h.dr.y0)), q = tripPos(tr, h.t0 + 0.4 * h.len, h.t0 + h.len - 2, S.t); if (q) drawTruck(q.x, q.y, q.dx, q.dy, q.a, t, q.moving); });
+}
+const faultGlyph = (u) => { ctx.beginPath(); ctx.moveTo(-u * 0.75, -u * 0.8); ctx.lineTo(u * 0.1, -u * 0.05); ctx.lineTo(-u * 0.25, u * 0.15); ctx.lineTo(u * 0.7, u * 0.8); ctx.moveTo(u * 0.7, u * 0.8); ctx.lineTo(u * 0.22, u * 0.68); ctx.moveTo(u * 0.7, u * 0.8); ctx.lineTo(u * 0.6, u * 0.32); };
+
+// ---------- time-speed dial ----------
+// A wordless sun-arc dial in the lower left. Left is sunrise, the top is noon, right is sunset and the bottom is
+// midnight. The dot rides the clock and drags a tail whose length is the time speed: long when the wheel speeds
+// time up, gone when time almost stops. It fades in on a wheel turn and out a few seconds later.
+function drawDial(dt) {
+  const want = performance.now() - (S.lastWheel || -1e9) < 4000 || Math.abs(S.speed - 1) > 0.15 ? 1 : 0;
+  S.dialA = (S.dialA || 0) + (want - (S.dialA || 0)) * (1 - Math.pow(want ? 0.0005 : 0.2, dt));
+  const A = S.dialA; if (A < 0.01) return;
+  const R = 30, cx = 28 + R, cy = S.H - 28 - R;
+  ctx.save(); ctx.lineCap = 'round';
+  ctx.fillStyle = `rgba(14,15,18,${(0.55 * A).toFixed(3)})`; ctx.beginPath(); ctx.arc(cx, cy, R + 12, 0, Math.PI * 2); ctx.fill();
+  const dial = '235,235,235';
+  ctx.strokeStyle = `rgba(${dial},${(0.18 * A).toFixed(3)})`; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI); ctx.stroke();
+  ctx.strokeStyle = `rgba(${dial},${(0.45 * A).toFixed(3)})`; ctx.lineWidth = 1.4; ctx.beginPath(); ctx.arc(cx, cy, R, Math.PI, Math.PI * 2); ctx.stroke();
+  ctx.strokeStyle = `rgba(${dial},${(0.35 * A).toFixed(3)})`; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(cx - R - 6, cy); ctx.lineTo(cx + R + 6, cy); ctx.stroke();
+  // the sun travels the top half from sunrise (left) to sunset (right); the moon travels the bottom half overnight
+  const th = Math.PI + (S.hour - 6) / 24 * Math.PI * 2, up = Math.sin(th) < 0;
+  const SUN = '255,200,80', MOON = '200,215,255';
+  const tail = S.playing ? Math.min(Math.PI * 1.6, 0.22 * Math.pow(S.speed, 0.85)) : 0, n = 28;
+  for (let i = 0; i < n; i++) {
+    const a0 = th - tail * (i + 1) / n, a1 = th - tail * i / n, mid = (a0 + a1) / 2;
+    ctx.strokeStyle = `rgba(${Math.sin(mid) < 0 ? SUN : MOON},${(A * 0.9 * (1 - i / n)).toFixed(3)})`; ctx.lineWidth = 3.2 * (1 - i / n) + 0.6;
+    ctx.beginPath(); ctx.arc(cx, cy, R, a0, a1 + 0.01); ctx.stroke();
+  }
+  const px = cx + Math.cos(th) * R, py = cy + Math.sin(th) * R;
+  if (up) {
+    ctx.fillStyle = `rgba(${SUN},${A.toFixed(3)})`; ctx.beginPath(); ctx.arc(px, py, 4.5, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = `rgba(${SUN},${(0.8 * A).toFixed(3)})`; ctx.lineWidth = 1.2; ctx.beginPath();
+    for (let k = 0; k < 8; k++) { const a = k * Math.PI / 4; ctx.moveTo(px + Math.cos(a) * 6.5, py + Math.sin(a) * 6.5); ctx.lineTo(px + Math.cos(a) * 9, py + Math.sin(a) * 9); }
+    ctx.stroke();
+  } else {
+    ctx.fillStyle = `rgba(${MOON},${A.toFixed(3)})`; ctx.beginPath(); ctx.arc(px, py, 5, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = `rgba(14,15,18,${A.toFixed(3)})`; ctx.beginPath(); ctx.arc(px + 2.4, py - 1.6, 4.2, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.restore();
+}
+
+// ---------- loop ----------
+const clock = document.getElementById('clock'), scrub = document.getElementById('scrub');
+let last = performance.now();
+const clearCol = new THREE.Color(), vignette = document.querySelector('.vignette');
+// who has their lights on: they come on a little after sunset, stay on through the evening, then go off one window
+// at a time as people go to bed; a few early risers switch on before dawn. Each window has its own switch-off
+// point (its hash), so lowering this share turns windows off one by one rather than dimming them all.
+function occupancy(h) {
+  const ramp = (a, b, x) => Math.min(1, Math.max(0, (x - a) / (b - a)));
+  const hn = h < 12 ? h + 24 : h; // 12..36, so midnight sits in the middle of the night
+  if (hn < 18.4) return 0;
+  if (hn < 19.3) return ramp(18.4, 19.3, hn);
+  if (hn < 22.2) return 1;
+  if (hn < 24.9) return 1 - 0.84 * ramp(22.2, 24.9, hn);
+  if (hn < 29.6) return 0.16;
+  if (hn < 30.4) return 0.16 + 0.3 * ramp(29.6, 30.4, hn);
+  return 0.46 * (1 - ramp(30.4, 31.3, hn));
+}
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  S.t += dt;
+  S.at = (S.at || 0) + dt * Math.min(S.speed, 10); // animation clock for pulses and flicker: follows the time speed
+  S.speed += (S.speedTarget - S.speed) * (1 - Math.pow(0.02, dt));
+  if (S.playing) {
+    if (S.mode === 'cycle') S.hour = (S.hour + dt * 24 / S.dayLen * S.speed + 24) % 24;
+    else {
+      // day or night only: the clock swings gently back and forth around midday or midnight, so the light never
+      // jumps and the sun or moon never crosses the horizon; the wheel still sets how fast it swings
+      S.swing = (S.swing || 0) + dt * S.speed * Math.PI * 2 / (S.dayLen * 0.5);
+      S.hour = S.mode === 'day' ? 12 + 3.4 * Math.sin(S.swing) : (24 + 3.6 * Math.sin(S.swing)) % 24;
+    }
+  }
+  const c = curves(S.hour);
+  placeCamera(S.t, dt);
+  updateReveal(dt, S.t);
+  updateParticles(dt, c);
+  if (S.carsOn) updateCars(dt);
+  updateHid();
+  updateOps();
+  const L = lightAt(S.hour); S.day = L.day; S.pf = Math.min(1, 0.22 + 0.85 * Math.min(1, L.lot[1] / 0.8));
+  // stylised framing: the edges and the far horizon sink into the background colour, and a faint two-tone
+  // wash (teal low left, violet high right at night; warm sky and cool shade by day) gives the scene a graded look
+  { const key = L.bg.map((v) => Math.round(v * 255)).join(',') + '|' + Math.round(L.day * 20);
+    if (key !== S.vigKey) { S.vigKey = key; const bg = L.bg.map((v) => Math.round(v * 255)).join(','), d = L.day;
+      const tA = d > 0.5 ? '255,214,170' : '40,220,170', tB = d > 0.5 ? '150,175,215' : '150,90,255', ta = d > 0.5 ? 0.10 : 0.07;
+      document.getElementById('vignette').style.background = [
+        `radial-gradient(ellipse 75% 70% at 50% 58%, rgba(${bg},0) 50%, rgba(${bg},${d > 0.5 ? 0.55 : 0.8}) 100%)`,
+        `linear-gradient(to bottom, rgba(${bg},${d > 0.5 ? 0.75 : 0.9}) 0%, rgba(${bg},0) 26%)`,
+        `radial-gradient(ellipse 60% 55% at 12% 92%, rgba(${tA},${ta}) 0%, rgba(${tA},0) 100%)`,
+        `radial-gradient(ellipse 60% 55% at 90% 8%, rgba(${tB},${ta}) 0%, rgba(${tB},0) 100%)`,
+      ].join(','); } }
+  uniforms.uBg.value.set(...L.bg); uniforms.uLot.value.set(...L.lot); uniforms.uDay.value = L.day;
+  clearCol.setRGB(...L.bg, THREE.SRGBColorSpace); renderer.setClearColor(clearCol);
+  vignette.style.opacity = String(1 - 0.65 * L.day);
+  uniforms.uHour.value = S.hour; uniforms.uOcc.value = occupancy(S.hour); uniforms.uTime.value = S.t; uniforms.uSun.value = c.sun;
+  uniforms.uRad.value = S.radius; uniforms.uMemOn.value = S.memoryOn ? 1 : 0;
+  uniforms.uCur.value.set(S.cur.x, S.cur.y, S.cur.k);
+  uniforms.uRov0.value.set(rovers[0].x, rovers[0].y, rovers[0].s);
+  uniforms.uRov1.value.set(rovers[1].x, rovers[1].y, rovers[1].s);
+  renderer.render(scene, camera);
+  uniforms.uFlow.value = S.at; updateSunlit();
+  { const sa = Math.PI * (S.hour - 6) / 12; sunDir.set(Math.cos(sa), Math.max(0.02, c.sun) * 1.1, -0.35).normalize(); shadowU.uShadowA.value = 0.24 * smooth(0.0, 0.07, c.sun) * (S.day || 0); uniforms.uSunD.value.copy(sunDir); }
+  drawOverlay(c, S.at);
+  drawDial(dt);
+  const hh = Math.floor(S.hour), mm = Math.floor((S.hour - hh) * 12) * 5;
+  clock.textContent = `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+  if (document.activeElement !== scrub) scrub.value = S.hour.toFixed(2);
+  tuneResolution(now);
+  if (!reduce && Q.visible) requestAnimationFrame(frame);
+}
+
+// ---------- events ----------
+const ray = new THREE.Raycaster(), groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), hit = new THREE.Vector3(), ndc = new THREE.Vector2();
+hero.addEventListener('pointermove', (ev) => {
+  noteInput();
+  if (ev.target.closest('.lab')) { S.cur.inside = false; return; }
+  const r = hero.getBoundingClientRect();
+  S.cur.sx = (ev.clientX - r.left) / r.width; S.cur.sy = (ev.clientY - r.top) / r.height;
+  ndc.set(S.cur.sx * 2 - 1, -(S.cur.sy * 2 - 1)); ray.setFromCamera(ndc, camera);
+  if (ray.ray.intersectPlane(groundPlane, hit)) { S.cur.tx = hit.x; S.cur.ty = hit.z; S.cur.inside = true; }
+  if (reduce) { S.cur.x = S.cur.tx; S.cur.y = S.cur.ty; S.cur.k = 1; frame(performance.now()); }
+});
+hero.addEventListener('pointerleave', () => { S.cur.inside = false; });
+// mouse wheel speeds time up or slows it down, from a near standstill to 20 times
+// Controls, map-style:
+//   hover            spotlight shows the loading colours
+//   drag             pan (grab the ground)
+//   right-drag, or shift/ctrl/command + drag   rotate (sideways) and tilt (up and down)
+//   wheel or pinch   zoom, from the widest view that hides the city edge in to about 4 times closer
+//   shift, option or command + wheel   speed time up or slow it down (0.05x to 20x)
+//   1 to 5           time at 1x, 2x, 5x, 10x or 20x
+//   keys             arrows or WASD pan, Q/E rotate, R/F tilt, + and - zoom, [ and ] time, space pause, 0 reset view
+//   rest the pointer near a screen edge to travel that way
+const timeBy = (f) => { S.lastWheel = performance.now(); S.speedTarget = Math.max(0.05, Math.min(20, S.speedTarget * f)); };
+const zoomBy = (f) => { view.zoomT = Math.max(0.75, Math.min(1.9, (view.zoomT || view.zoom) * f)); };
+hero.addEventListener('wheel', (ev) => {
+  ev.preventDefault(); noteInput();
+  const d = ev.deltaY || ev.deltaX; // macOS turns shift + scroll into a sideways scroll
+  if (ev.shiftKey || ev.altKey || ev.metaKey) timeBy(Math.exp(-d * 0.0025));
+  else zoomBy(Math.exp(d * (ev.ctrlKey ? 0.01 : 0.0015))); // ctrl + wheel is a trackpad pinch
+}, { passive: false });
+hero.addEventListener('contextmenu', (ev) => ev.preventDefault());
+const keys = new Set();
+window.addEventListener('keydown', (e) => {
+  if (e.target.closest && e.target.closest('input, select, textarea')) return;
+  const k = e.key.toLowerCase();
+  if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'w', 'a', 's', 'd', 'q', 'e', 'r', 'f'].includes(k)) { keys.add(k); e.preventDefault(); noteInput(); }
+  else if (k === '=' || k === '+') zoomBy(0.8); else if (k === '-' || k === '_') zoomBy(1.25);
+  else if (/^[1-5]$/.test(k)) { S.speedTarget = [1, 2, 5, 10, 20][+k - 1]; S.lastWheel = performance.now(); }
+  else if (k === ']') timeBy(1.6); else if (k === '[') timeBy(1 / 1.6);
+  else if (k === ' ') { setPlaying(!S.playing); e.preventDefault(); }
+  else if (k === '0') { pan.x = pan.z = 0; view.az = view.el = 0; view.zoomT = 1; S.speedTarget = 1; }
+});
+window.addEventListener('keyup', (e) => keys.delete(e.key.toLowerCase()));
+window.addEventListener('blur', () => keys.clear());
+hero.addEventListener('pointerdown', (ev) => {
+  if (ev.target.closest('.lab')) return;
+  const orbit = ev.button === 2 || ev.ctrlKey || ev.shiftKey || ev.metaKey;
+  noteInput(); view.drag = { orbit, x: ev.clientX, y: ev.clientY, az: view.az, el: view.el, lx: ev.clientX, ly: ev.clientY };
+  hero.setPointerCapture(ev.pointerId); hero.style.cursor = view.drag.orbit ? 'move' : 'grabbing';
+});
+hero.addEventListener('pointermove', (ev) => {
+  const d = view.drag; if (!d) return;
+  if (d.orbit) {
+    view.az = d.az - (ev.clientX - d.x) * 0.003; view.el = d.el + (ev.clientY - d.y) * 0.002;
+    view.vaz = -(ev.clientX - d.lx) * 0.0015; view.vel = (ev.clientY - d.ly) * 0.001;
+  } else {
+    // grab the ground: world units per pixel at the current distance, moved along the camera's right and back axes
+    const k = view.dist * 2 * Math.tan(camera.fov * Math.PI / 360) / hero.clientHeight, mx = ev.clientX - d.lx, my = ev.clientY - d.ly, az = view.azNow;
+    const back = 1 / Math.max(0.5, Math.sin(view.elNow));
+    pan.x -= (Math.cos(az) * mx + Math.sin(az) * my * back) * k; pan.z -= (-Math.sin(az) * mx + Math.cos(az) * my * back) * k;
+    pan.vx = pan.vz = 0;
+  }
+  d.lx = ev.clientX; d.ly = ev.clientY;
+});
+const endDrag = () => { view.drag = null; hero.style.cursor = ''; };
+hero.addEventListener('pointerup', endDrag); hero.addEventListener('pointercancel', endDrag);
+const playBtn = document.getElementById('play');
+const setPlaying = (on) => { S.playing = on; playBtn.textContent = on ? 'Pause' : 'Play'; };
+playBtn.addEventListener('click', () => setPlaying(!S.playing));
+scrub.addEventListener('input', () => { S.hour = parseFloat(scrub.value); setPlaying(false); if (reduce) frame(performance.now()); });
+document.getElementById('dayLen').addEventListener('change', (e) => { S.dayLen = parseFloat(e.target.value); });
+document.getElementById('roving').addEventListener('change', (e) => { S.roving = e.target.checked; });
+document.getElementById('memory').addEventListener('change', (e) => { S.memoryOn = e.target.checked; });
+document.getElementById('radius').addEventListener('input', (e) => { S.radius = parseFloat(e.target.value); });
+document.getElementById('cars').addEventListener('change', (e) => { S.carsOn = e.target.checked; });
+document.getElementById('drift').addEventListener('change', (e) => { S.drift = e.target.checked; });
+const styleSel = document.getElementById('style');
+const setStyle = (v) => { const o = v !== 'solid'; window.__outline = o; uniforms.uOutline.value = o ? 1 : 0; styleSel.value = o ? 'outline' : 'solid'; };
+setStyle(params.get('style'));
+styleSel.addEventListener('change', (e) => setStyle(e.target.value));
+const modeSel = document.getElementById('mode');
+const setMode = (m) => { S.mode = ['day', 'night'].includes(m) ? m : 'cycle'; modeSel.value = S.mode; S.swing = 0; if (S.mode !== 'cycle') S.hour = S.mode === 'day' ? 12 : 0; };
+setMode(params.get('mode'));
+modeSel.addEventListener('change', (e) => setMode(e.target.value));
+// lighting switch for review copies (remove for the live hero); the choice is remembered on this machine unless the URL names a mode
+{
+  const dm = document.getElementById('devmode');
+  if (!params.has('hero')) {
+    dm.classList.add('on');
+    const sync = () => dm.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.m === S.mode)));
+    let saved = null; try { saved = localStorage.heroMode; } catch (_) {}
+    if (!params.has('mode') && saved) setMode(saved);
+    dm.addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; setMode(b.dataset.m); try { localStorage.heroMode = S.mode; } catch (_) {} sync(); });
+    dm.addEventListener('pointerdown', (e) => e.stopPropagation());
+    modeSel.addEventListener('change', sync); sync();
+  }
+}
+const lab = document.getElementById('lab');
+if (params.has('lab')) lab.classList.add('open');
+window.addEventListener('keydown', (e) => { if (e.key === 'l' || e.key === 'L') lab.classList.toggle('open'); });
+let rt; window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => { resize(); if (reduce) frame(performance.now()); }, 150); });
+
+resize();
+if (reduce) { S.hour = 18.5; setPlaying(false); S.memoryOn = false; }
+requestAnimationFrame(frame);
+window.__heroState = S; window.__net = net; window.__resize = resize; window.__q = Q;
+</script>
+</body>
+</html>

@@ -1,0 +1,5 @@
+# renders live in GitHub Releases, not in the repo
+out/
+*.raw.mp4
+saver/GridsightGrid*
+.DS_Store

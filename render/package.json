@@ -1,0 +1,1 @@
+{ "name": "grid-hero-render", "private": true, "type": "module", "dependencies": { "playwright": "^1.59.1" } }
