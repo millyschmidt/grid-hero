@@ -2,6 +2,12 @@
 # Closes a loop: the extra seconds rendered past the loop length are faded into the opening seconds, so the last
 # frame runs into the first with no cut. loop.sh <name> <loopSeconds> <extraSeconds>
 set -e
+# A render runs in a heavy-work slot, so it waits its turn and is stopped if it uses more than 12 GB of memory.
+# HEAVY_LANE names the lane in the queue.
+heavy=$HOME/.claude/tools/review-ports/heavy.sh
+if [[ -z $IN_HEAVY_SLOT && -x $heavy ]]; then
+  IN_HEAVY_SLOT=1 exec "$heavy" --lane "${HEAVY_LANE:-grid-hero-lab}" --kind render -- "$0" "$@"
+fi
 n=$1; L=$2; F=$3; d=/Users/millyschmidt/Dev/grid-hero-lab/out
 # three separately seeked inputs, so ffmpeg never buffers the whole clip while one branch waits for another
 ffmpeg -y -loglevel error -threads 4 -filter_threads 2 \
