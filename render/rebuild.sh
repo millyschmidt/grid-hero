@@ -1,6 +1,12 @@
 #!/bin/zsh
 # Renders, closes, brands and shrinks every loop in turn, then packs the screensavers. One job at a time.
 set -e
+# A render runs in a heavy-work slot, so it waits its turn and is stopped if it uses more than 12 GB of memory.
+# HEAVY_LANE names the lane in the queue. Scripts this one calls see IN_HEAVY_SLOT and stay in its slot.
+heavy=$HOME/.claude/tools/review-ports/heavy.sh
+if [[ -z $IN_HEAVY_SLOT && -x $heavy ]]; then
+  IN_HEAVY_SLOT=1 exec "$heavy" --lane "${HEAVY_LANE:-grid-hero-lab}" --kind render -- "$0" "$@"
+fi
 cd /Users/millyschmidt/Dev/grid-hero-lab/render; o=/Users/millyschmidt/Dev/grid-hero-lab/out
 rm -f $o/ALL-DONE $o/FAILED
 for spec in day:day:36:1 night:night:36:1 day-to-night:cycle:72:0.5; do

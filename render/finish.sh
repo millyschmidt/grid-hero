@@ -1,6 +1,12 @@
 #!/bin/zsh
 # After all.sh: lays the logo over the day and night loops, writes a 4K still of each loop, and lists the results.
 set -e
+# A render runs in a heavy-work slot, so it waits its turn and is stopped if it uses more than 12 GB of memory.
+# HEAVY_LANE names the lane in the queue. Scripts this one calls see IN_HEAVY_SLOT and stay in its slot.
+heavy=$HOME/.claude/tools/review-ports/heavy.sh
+if [[ -z $IN_HEAVY_SLOT && -x $heavy ]]; then
+  IN_HEAVY_SLOT=1 exec "$heavy" --lane "${HEAVY_LANE:-grid-hero-lab}" --kind render -- "$0" "$@"
+fi
 d=/Users/millyschmidt/Dev/grid-hero-lab/out; cd $d
 ffmpeg -y -loglevel error -i day.mp4 -i logo-day.png -filter_complex "[0:v][1:v]overlay=0:0" -c:v libx264 -preset medium -crf 20 -pix_fmt yuv420p -movflags +faststart day-logo.mp4
 ffmpeg -y -loglevel error -i night.mp4 -i logo-night.png -filter_complex "[0:v][1:v]overlay=0:0" -c:v libx264 -preset medium -crf 20 -pix_fmt yuv420p -movflags +faststart night-logo.mp4

@@ -3,7 +3,7 @@
 # frame runs into the first with no cut. loop.sh <name> <loopSeconds> <extraSeconds>
 set -e
 # A render runs in a heavy-work slot, so it waits its turn and is stopped if it uses more than 12 GB of memory.
-# HEAVY_LANE names the lane in the queue.
+# HEAVY_LANE names the lane in the queue. Scripts this one calls see IN_HEAVY_SLOT and stay in its slot.
 heavy=$HOME/.claude/tools/review-ports/heavy.sh
 if [[ -z $IN_HEAVY_SLOT && -x $heavy ]]; then
   IN_HEAVY_SLOT=1 exec "$heavy" --lane "${HEAVY_LANE:-grid-hero-lab}" --kind render -- "$0" "$@"
