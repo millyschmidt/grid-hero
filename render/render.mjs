@@ -1,8 +1,20 @@
 // Renders the hero to a video at a fixed time step: node render.mjs <name> <mode> <seconds> <extraSeconds> [speed] [logo] [W] [H]
 // Frames are screenshots of a headless page piped into ffmpeg, so what is encoded is exactly what the page draws.
-import { chromium } from 'playwright';
-import { spawn } from 'node:child_process';
-import { mkdirSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { accessSync, constants, mkdirSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { fileURLToPath } from 'node:url';
+
+// A render runs in a heavy-work slot, so it waits its turn and is stopped if it uses more than 12 GB of memory.
+// HEAVY_LANE names the lane in the queue. Run from a script already in a slot (IN_HEAVY_SLOT), it stays in that slot.
+const heavy = `${homedir()}/.claude/tools/review-ports/heavy.sh`;
+const canQueue = (() => { try { accessSync(heavy, constants.X_OK); return true; } catch { return false; } })();
+if (!process.env.IN_HEAVY_SLOT && canQueue) {
+  const r = spawnSync(heavy, ['--lane', process.env.HEAVY_LANE || 'grid-hero-lab', '--kind', 'render', '--', process.execPath, fileURLToPath(import.meta.url), ...process.argv.slice(2)],
+    { stdio: 'inherit', env: { ...process.env, IN_HEAVY_SLOT: '1' } });
+  process.exit(r.status ?? 1);
+}
+const { chromium } = await import('playwright');
 
 const [name, mode = 'cycle', secs = '36', extra = '2', speed = '1', logo = '0', W = '3840', H = '2160'] = process.argv.slice(2);
 const FPS = 30, total = Math.round((+secs + +extra) * FPS), out = `/Users/millyschmidt/Dev/grid-hero-lab/out/${name}.raw.mp4`;
