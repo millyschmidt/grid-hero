@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Grid hero lab: option A, living grid (3D)</title>
 <meta name="claude:search" content="A living 3D city and electricity grid drawn as a fine line illustration, tilted so poles and overhead wires show. Moving the cursor lights up the wires with flowing colour, and rings pulse from solar panels, charging cars, batteries and outages. The day cycles from sunlit streets with moving shadows to a neon night. An animated hero visual or interactive map.">
+<link rel="modulepreload" href="https://unpkg.com/three@0.170.0/build/three.module.min.js">
 <style>
   html, body { margin: 0; height: 100%; background: #070809; overflow: hidden; }
   .hero { position: relative; width: 100vw; height: 100vh; min-height: 480px; overflow: hidden; cursor: crosshair; }
@@ -58,8 +59,13 @@
   </div>
 </section>
 
-<script type="module">
-import * as THREE from 'https://unpkg.com/three@0.170.0/build/three.module.js';
+<script>
+  // if the 3D scene can't start (library blocked, no WebGL, an error before the first frame), show a still instead of a blank page
+  window.__heroFail = () => { if (!window.__heroDrawn) document.getElementById('hero').style.background = 'center / cover no-repeat url("../preview/day-to-night.jpg")'; };
+  window.addEventListener('error', window.__heroFail);
+</script>
+<script type="module" onerror="__heroFail()">
+import * as THREE from 'https://unpkg.com/three@0.170.0/build/three.module.min.js';
 
 // ---------- shared load model ----------
 const CAP_STOPS = [[0.70, '#0ab36b'], [0.85, '#e6c152'], [1.00, '#e67835'], [1.25, '#ce1a1d'], [1.50, '#c026d3'], [Infinity, '#4c1d95']];
@@ -389,7 +395,11 @@ function buildWorld() {
 }
 
 // ---------- ground textures ----------
-const TS = 1.4;
+// Phones and tablets get a lighter build: Safari there refuses very large canvases and closes a tab that uses too much
+// memory. ?lite forces it on, for checking on a desktop.
+const LITE = new URLSearchParams(location.search).has('lite') || window.matchMedia('(hover: none) and (pointer: coarse)').matches;
+// texture pixels per world unit; memory grows with its square
+const TS = LITE ? 0.7 : 1.4;
 function paintGround(net) {
   const w = Math.round(WW * TS), h = Math.round(WH * TS);
   const mk = () => { const c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d'); x.scale(TS, TS); x.lineCap = 'round'; x.lineJoin = 'round'; return [c, x]; };
@@ -414,11 +424,20 @@ function paintGround(net) {
   if (net.farm) { [xA, xB].forEach((x) => x.setLineDash([5, 4])); stroke(xA, net.farm.cable, 2.4, 'rgb(90,40,40)'); stroke(xB, net.farm.cable, 2.4, 'rgb(200,0,0)'); [xA, xB].forEach((x) => x.setLineDash([])); }
   net.subWire.forEach(([, , ei, path]) => { const e = net.edges[ei] || net.edges[0]; stroke(xA, path, 3.6, col(e.attr)); stroke(xB, path, 3.6, 'rgb(230,0,0)'); return; [[xA, col(e.attr)], [xB, 'rgb(255,0,0)']].forEach(([x, c]) => { x.strokeStyle = c; x.lineWidth = 3.2; x.beginPath(); x.moveTo(sx, sy); x.lineTo(wx, wy); x.stroke(); }); });
   const gc = document.createElement('canvas'); gc.width = Math.round(w / 2); gc.height = Math.round(h / 2);
-  const gx = gc.getContext('2d'); gx.filter = `blur(${Math.round(11 * TS / 2)}px)`; gx.drawImage(cA, 0, 0, gc.width, gc.height);
+  const gx = gc.getContext('2d'); 
+  if ('filter' in gx) { gx.filter = `blur(${Math.round(11 * TS / 2)}px)`; gx.drawImage(cA, 0, 0, gc.width, gc.height); }
+  else {
+    // no canvas filter (older Safari): halve the image down to a few world units per pixel, then stretch it back up
+    let src = cA; gx.imageSmoothingQuality = 'high';
+    while (src.width > WW / 8) { const d = document.createElement('canvas'); d.width = src.width >> 1; d.height = src.height >> 1; d.getContext('2d').drawImage(src, 0, 0, d.width, d.height); src = d; }
+    gx.drawImage(src, 0, 0, gc.width, gc.height);
+  }
   return { cA, cB, cC, gc };
 }
 
 // ---------- shaders ----------
+// sun shadow march: both settings reach the same distance, phones take longer steps
+const SHADOW_DEFINES = LITE ? { SHADOW_STEPS: 17, SHADOW_STEP: '8.0' } : { SHADOW_STEPS: 30, SHADOW_STEP: '4.5' };
 const COMMON = `
 uniform float uW, uH, uHour, uTime, uSun, uRad, uMemOn, uFogNear, uFogFar;
 uniform vec3 uCur, uRov0, uRov1, uBg, uLot;
@@ -511,8 +530,8 @@ uniform sampler2D uHG; uniform vec2 uHGs; uniform vec3 uSunD;
 float sunShadow(vec3 p, vec3 n){
   vec3 L = normalize(uSunD); if (dot(n, L) <= 0.0) return 0.0;
   vec3 q = p + n * 3.0; float hl = max(length(L.xz), 1e-3); vec2 u = L.xz / hl; float slope = L.y / hl;
-  for (int i = 1; i < 30; i++) {
-    float d = float(i) * 4.5, z = q.y + slope * d; if (z > 175.0) break;
+  for (int i = 1; i < SHADOW_STEPS; i++) {
+    float d = float(i) * SHADOW_STEP, z = q.y + slope * d; if (z > 175.0) break;
     vec2 g = (q.xz + u * d) / 8.0; if (g.x < 0.0 || g.y < 0.0 || g.x >= uHGs.x || g.y >= uHGs.y) break;
     if (texture2D(uHG, (floor(g) + 0.5) / uHGs).r > z + 0.8) return 1.0;
   }
@@ -664,6 +683,8 @@ const camera = new THREE.PerspectiveCamera(34, 1, 10, 12000);
 const net = buildWorld();
 const tex = paintGround(net);
 const ctex = (c) => { const t = new THREE.CanvasTexture(c); t.premultiplyAlpha = true; t.minFilter = THREE.LinearMipmapLinearFilter; t.anisotropy = renderer.capabilities.getMaxAnisotropy(); t.colorSpace = THREE.NoColorSpace; return t; };
+// once a ground canvas is on the GPU its own copy is dead weight, so shrink it to nothing
+const freeCanvas = (t) => { t.onUpdate = () => { t.image.width = t.image.height = 0; }; };
 const memW = 140, memH = Math.round(140 * WH / WW);
 const mem = new Float32Array(memW * memH), memBytes = new Uint8Array(memW * memH * 4);
 const memTex = new THREE.DataTexture(memBytes, memW, memH, THREE.RGBAFormat); memTex.magFilter = THREE.LinearFilter; memTex.minFilter = THREE.LinearFilter; memTex.needsUpdate = true;
@@ -677,6 +698,11 @@ const uniforms = {
 };
 const cA = ctex(tex.cA), cB = ctex(tex.cB), cG = ctex(tex.gc), cC = new THREE.CanvasTexture(tex.cC);
 cC.minFilter = THREE.LinearMipmapLinearFilter; cC.anisotropy = cA.anisotropy; cC.colorSpace = THREE.NoColorSpace;
+[cA, cB, cG, cC].forEach(freeCanvas);
+// a phone can take the GPU away from a page in the background; the canvases are gone by then, so paint them again
+glc.addEventListener('webglcontextrestored', () => {
+  const p = paintGround(net); [[cA, p.cA], [cB, p.cB], [cG, p.gc], [cC, p.cC]].forEach(([t, c]) => { t.image = c; t.needsUpdate = true; });
+});
 const groundMat = new THREE.ShaderMaterial({ vertexShader: GROUND_VS, fragmentShader: GROUND_FS, uniforms: { ...uniforms, uA: { value: cA }, uB: { value: cB }, uG: { value: cG }, uC: { value: cC } } });
 groundMat.uniforms = Object.assign(groundMat.uniforms, uniforms);
 const ground = new THREE.Mesh(new THREE.PlaneGeometry(WW, WH).rotateX(-Math.PI / 2).translate(WW / 2, 0, WH / 2), groundMat);
@@ -685,7 +711,7 @@ scene.add(ground);
 const box = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0);
 const B = net.buildings;
 const aInfo = new Float32Array(B.length * 4), aSize = new Float32Array(B.length * 4), aLoad = new Float32Array(B.length * 3);
-const bldMat = new THREE.ShaderMaterial({ vertexShader: BLD_VS, fragmentShader: BLD_FS, uniforms });
+const bldMat = new THREE.ShaderMaterial({ defines: SHADOW_DEFINES, vertexShader: BLD_VS, fragmentShader: BLD_FS, uniforms });
 const blds = new THREE.InstancedMesh(box, bldMat, B.length);
 const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), yAxis = new THREE.Vector3(0, 1, 0);
 B.forEach((b, i) => {
@@ -833,8 +859,8 @@ uniform sampler2D uHG; uniform vec2 uHGs; uniform vec3 uSunD;
 float sunShadow(vec3 p, vec3 n){
   vec3 L = normalize(uSunD); if (dot(n, L) <= 0.0) return 0.0;
   vec3 q = p + n * 3.0; float hl = max(length(L.xz), 1e-3); vec2 u = L.xz / hl; float slope = L.y / hl;
-  for (int i = 1; i < 30; i++) {
-    float d = float(i) * 4.5, z = q.y + slope * d; if (z > 175.0) break;
+  for (int i = 1; i < SHADOW_STEPS; i++) {
+    float d = float(i) * SHADOW_STEP, z = q.y + slope * d; if (z > 175.0) break;
     vec2 g = (q.xz + u * d) / 8.0; if (g.x < 0.0 || g.y < 0.0 || g.x >= uHGs.x || g.y >= uHGs.y) break;
     if (texture2D(uHG, (floor(g) + 0.5) / uHGs).r > z + 0.8) return 1.0;
   }
@@ -897,7 +923,7 @@ const roofGeo = (() => {
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('aEdge', new THREE.Float32BufferAttribute(edge, 3)); return g;
 })();
 const pitched = B.filter((b) => b.kind === 0 && b.seed < 0.5);
-const roofMat = new THREE.ShaderMaterial({ vertexShader: ROOF_VS, fragmentShader: ROOF_FS, uniforms, side: THREE.DoubleSide });
+const roofMat = new THREE.ShaderMaterial({ defines: SHADOW_DEFINES, vertexShader: ROOF_VS, fragmentShader: ROOF_FS, uniforms, side: THREE.DoubleSide });
 const roofs = new THREE.InstancedMesh(roofGeo, roofMat, pitched.length);
 const aRoof = new Float32Array(pitched.length * 4);
 pitched.forEach((b, i) => {
@@ -980,12 +1006,12 @@ const target = new THREE.Vector3(WW * 0.58, 0, WH * 0.44);
 // adaptive resolution: the shaders are fill-bound, so on a slow GPU the drawing resolution steps down (to no less
 // than 1×) until it holds about 50 fps, and steps back up once there is clear headroom. A step that failed is not
 // retried. The hero also stops drawing while it is off screen.
-const Q = { cap: 2, floor: 0, frames: 0, t0: 0, good: 0, visible: true };
+const Q = { cap: LITE ? 1.5 : 2, floor: 0, frames: 0, t0: 0, good: 0, visible: true };
 function tuneResolution(now) {
   if (!Q.t0) { Q.t0 = now; Q.frames = 0; return; }
   Q.frames++; const el = now - Q.t0; if (el < 1500) return;
   const fps = Q.frames * 1000 / el; Q.t0 = now; Q.frames = 0;
-  const dev = Math.min(window.devicePixelRatio || 1, 2);
+  const dev = Math.min(window.devicePixelRatio || 1, LITE ? 1.5 : 2);
   if (fps < 48 && Q.cap > 1 && S.dpr > 1) { Q.floor = Math.max(Q.floor, Q.cap); Q.cap = Math.max(1, Math.min(Q.cap, dev) - 0.25); Q.good = 0; resize(); }
   else if (fps > 58 && Q.cap < dev && Q.cap + 0.25 < (Q.floor || 9)) { if (++Q.good >= 4) { Q.cap += 0.25; Q.good = 0; resize(); } }
 }
@@ -1861,7 +1887,7 @@ function frame(now) {
   uniforms.uCur.value.set(S.cur.x, S.cur.y, S.cur.k);
   uniforms.uRov0.value.set(rovers[0].x, rovers[0].y, rovers[0].s);
   uniforms.uRov1.value.set(rovers[1].x, rovers[1].y, rovers[1].s);
-  renderer.render(scene, camera);
+  renderer.render(scene, camera); window.__heroDrawn = true;
   uniforms.uFlow.value = S.at; updateSunlit();
   { const sa = Math.PI * (S.hour - 6) / 12; sunDir.set(Math.cos(sa), Math.max(0.02, c.sun) * 1.1, -0.35).normalize(); shadowU.uShadowA.value = 0.24 * smooth(0.0, 0.07, c.sun) * (S.day || 0); uniforms.uSunD.value.copy(sunDir); }
   drawOverlay(c, S.at);

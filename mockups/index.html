@@ -34,6 +34,7 @@
   .split { position: absolute; left: 0; top: 0; bottom: 0; width: 62%; padding: 64px 0 64px 128px; display: flex; flex-direction: column;
     background: linear-gradient(to right, #0f1113 0%, #0f1113 38%, rgba(15,17,19,0.85) 55%, rgba(15,17,19,0) 100%); }
   .split .body { flex: 1; display: flex; flex-direction: column; justify-content: center; max-width: 520px; }
+  .split .logo { margin: 0 0 48px; align-self: flex-start; width: auto; }
   .split h1 { font-size: 48px; line-height: 1.08; margin: 0 0 28px; font-weight: 600; }
   .split p { margin: 0 0 56px; color: var(--muted); font-size: 16px; }
   /* app login, centred card */
@@ -78,8 +79,8 @@
       <iframe data-src="hero.html?hero&mode=night" title="Grid hero"></iframe>
       <div class="ui">
         <div class="split">
-          <img class="logo" src="logo.svg" alt="Gridsight">
           <div class="body">
+            <img class="logo" src="logo.svg" alt="Gridsight">
             <h1>Greener grids, greater insight</h1>
             <p>Please log in to continue</p>
             <div><a class="btn btn-app" href="#">Log in</a></div>
@@ -157,10 +158,14 @@
     });
   }
   addEventListener('resize', fit); fit();
-  // load each hero once its frame comes near the viewport (the browser's own lazy loading is unreliable inside scaled frames)
-  const frames = [...document.querySelectorAll('iframe[data-src]')], load = (f) => { if (f.dataset.src) { f.src = f.dataset.src; delete f.dataset.src; } };
-  if ('IntersectionObserver' in window) { const io = new IntersectionObserver((es) => es.forEach((e) => { if (e.isIntersecting) { load(e.target); io.unobserve(e.target); } }), { rootMargin: '800px 0px' }); frames.forEach((f) => io.observe(f)); setTimeout(() => frames.forEach(load), 8000); }
-  else frames.forEach(load);
+  // each hero runs only while its frame is near the viewport: every one holds its own 3D scene, and a phone can't keep
+  // several in memory at once (the browser's own lazy loading is unreliable inside scaled frames)
+  const frames = [...document.querySelectorAll('iframe[data-src]')];
+  const near = matchMedia('(hover: none) and (pointer: coarse)').matches ? '200px 0px' : '800px 0px';
+  const io = new IntersectionObserver((es) => es.forEach(({ target: f, isIntersecting: on }) => {
+    if (on !== !!f.live) { f.live = on; f.src = on ? f.dataset.src : 'about:blank'; }
+  }), { rootMargin: near });
+  frames.forEach((f) => io.observe(f));
 </script>
 </body>
 </html>

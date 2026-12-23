@@ -27,7 +27,7 @@ The videos and screensavers are on the [Releases](../../releases) page:
 python3 -m http.server 4321
 ```
 
-Options in the URL: `?hero` hides the controls, `?mode=day|night|cycle` picks the lighting, `?logo` shows the logo.
+Options in the URL: `?hero` hides the controls, `?mode=day|night|cycle` picks the lighting, `?logo` shows the logo. Phones and tablets get a lighter build, which `?lite` turns on anywhere.
 
 ## Rendering the videos
 
